@@ -1,0 +1,31 @@
+{
+  "admitted_pages": 842,
+  "admitted_works": 37,
+  "fulltext_target": 500,
+  "human_quality_gate": "pending",
+  "qa_target": 5000,
+  "raw_pages": 916,
+  "snapshot_id": "83140abcbbbb10da7a07422bcf031435ed280f3cd688968aad15a51983d98e3e",
+  "strict_math_quality_gate": "pending",
+  "topic_counts": {
+    "bosonic": 3,
+    "fault_tolerance": 6,
+    "fidelity": 3,
+    "measurement": 4,
+    "qldpc": 6,
+    "qsv": 3,
+    "stabilizer": 6,
+    "state_verification": 1,
+    "surface": 5
+  },
+  "verification_scopes": {
+    "OTHER": 26,
+    "QEC_QSV_INTERSECTION": 2,
+    "QSV_CORE": 1,
+    "STATE_VERIFICATION": 2,
+    "VERIFICATION_ADJACENT": 6
+  },
+  "verified_equations": 0,
+  "verified_pdf_records": 37,
+  "works_in_metadata": 887
+}

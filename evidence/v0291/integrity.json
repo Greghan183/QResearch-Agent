@@ -1,0 +1,9 @@
+{
+  "frozen_corpus_snapshot_id": "83140abcbbbb10da7a07422bcf031435ed280f3cd688968aad15a51983d98e3e",
+  "frozen_qa_pilot_snapshot_id": "5cd996f54d1a7984cbacb98968e44877a69ab452a3f276bfe15caacf7439b7c8",
+  "historical_files_hash_verified": 1083,
+  "historical_files_modified": 0,
+  "historical_raw_archives_in_public_tree": false,
+  "official_evaluation_records_retained_locally": 20,
+  "offline_replay_current_policy_consistent": true
+}

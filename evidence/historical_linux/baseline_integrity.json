@@ -1,0 +1,29 @@
+{
+  "files": [
+    {
+      "bytes": 731829,
+      "path": "2109.10805v2.pdf",
+      "sha256": "d297c64219c5a98b1e755fd47ea77dbc1ae20b157a2d65cb839e3e156fab1eab"
+    },
+    {
+      "bytes": 5259525,
+      "path": "2112.03708v1.pdf",
+      "sha256": "d328de421b59191fd1882a73a959170f29b68622142f7b5baa66e78cc9e61b0f"
+    },
+    {
+      "bytes": 3825803,
+      "path": "2408.13687v1.pdf",
+      "sha256": "9ba05a64dfec13f5d733e0e22484e8f22db2482dc2a5a0d63e6f0766c9c3d368"
+    },
+    {
+      "bytes": 544000,
+      "path": "2410.12551v1.pdf",
+      "sha256": "90f82c076ba17d0b15ae3bc38555535cb1ea7362ca9c951c8567672c2f77226e"
+    },
+    {
+      "bytes": 1218757,
+      "path": "2410.15870v4.pdf",
+      "sha256": "ea1d1448a19b202239e1ee05a1f3ce7850af596f6123bc59df20836af3dd713a"
+    }
+  ]
+}

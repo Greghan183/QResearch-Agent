@@ -1,0 +1,9 @@
+{
+  "rule_version": "0.2.7.1",
+  "thresholds": {"medium": 0.25, "high": 0.60},
+  "minimum_text_chars": 80,
+  "minimum_retained_text_ratio": 0.65,
+  "minimum_word_retention": 0.58,
+  "minimum_box_coverage": 0.85,
+  "minimum_improvement": 0.10
+}

@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>QuantumQA 人工审核台</title>
+<style>
+:root{font-family:system-ui,sans-serif;color:#14232e;background:#f3f6f7}
+main{max-width:1100px;margin:auto;padding:1.5rem}
+h1{margin:0 0 .8rem} h2{overflow-wrap:anywhere;font-size:1.05rem}
+nav,footer{display:flex;flex-wrap:wrap;gap:.55rem;align-items:center}
+button,select,input,textarea{font:inherit;border:1px solid #879aa8;border-radius:.35rem;padding:.4rem;background:white;color:inherit}
+button{cursor:pointer}button[aria-pressed=true]{background:#183951;color:white} button:focus-visible,a:focus-visible{outline:3px solid #638fcf}
+section,article{background:#fff;border:1px solid #c8d5dd;border-radius:.55rem;padding:.85rem;margin:.75rem 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:1rem}
+label{display:block;margin:.5rem 0}textarea{box-sizing:border-box;display:block;width:100%;min-height:4.4rem}
+pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}
+#notice{min-height:1.3rem;color:#794204} a{color:#175585}
+</style>
+</head>
+<body><main>
+<h1>QuantumQA 人工审核台</h1>
+<nav aria-label="审核模式">
+<button id="pilot" aria-pressed="true">试点复核</button><button id="blind" aria-pressed="false">配对盲审</button>
+<button id="previous">上一条</button><button id="next">下一条</button>
+<label>跳转 <input id="jump" type="number" min="1" value="1" style="width:5em"></label>
+</nav>
+<p id="notice" role="status"></p>
+<div id="content"></div>
+<footer>
+<button id="save">保存本条</button><button id="export">导出当前模式记录</button>
+<label>恢复 JSONL <input type="file" id="restore" accept=".jsonl,.json"></label>
+</footer>
+<script id="payload" type="application/json">__REVIEW_PAYLOAD__</script>
+<script>
+"use strict";
+const payload=JSON.parse(document.getElementById("payload").textContent);
+const get=id=>document.getElementById(id);
+const items={pilot:payload.reviews,blind:payload.pairs};
+const bindings={pilot:Object.fromEntries(payload.reviews.map(x=>[x.review.qa_id,x.review.binding_sha256])),
+                blind:Object.fromEntries(payload.pairs.map(x=>[x.pair_id,true]))};
+const states={pilot:Object.fromEntries(payload.reviews.map(x=>[x.review.qa_id,x.review])),blind:{}};
+const positions={pilot:0,blind:0};
+const storageKey="quantumqa-v029:"+JSON.stringify([payload.reviews[0]?.review.binding_sha256,payload.pairs.length]);
+try {
+  const saved=JSON.parse(localStorage.getItem(storageKey)||"null");
+  if(saved) for(const mode of Object.keys(states)) for(const row of Object.values(saved[mode]||{})){
+    if(mode==="pilot" && bindings.pilot[row.qa_id]===row.binding_sha256) states.pilot[row.qa_id]=row;
+    if(mode==="blind" && Object.hasOwn(bindings.blind,row.pair_id)) states.blind[row.pair_id]=row;
+  }
+} catch {}
+let mode="pilot", form=null, dirty=false;
+function node(tag, text, parent){
+  const el=document.createElement(tag);
+  if(text!==undefined) el.textContent=text;
+  (parent||get("content")).append(el);
+  return el;
+}
+function optionField(parent,label,values,current) {
+  const box=node("label",label,parent), input=node("select",undefined,box);
+  for(const [key,name] of values){const op=node("option",name,input); op.value=key;}
+  input.value=current||""; return input;
+}
+function textField(parent,label,initial){
+  const box=node("label",label,parent), input=node("textarea",undefined,box);
+  input.value=initial||""; return input;
+}
+function setNotice(message){get("notice").textContent=message;}
+function viewed(item){
+  if(mode==="pilot") return states.pilot[item.review.qa_id];
+  return states.blind[item.pair_id]||{pair_id:item.pair_id};
+}
+function render(){
+  const content=get("content");content.replaceChildren(); form=null;
+  get("pilot").setAttribute("aria-pressed",String(mode==="pilot"));
+  get("blind").setAttribute("aria-pressed",String(mode==="blind"));
+  const list=items[mode], i=positions[mode], item=list[i];
+  get("jump").max=list.length; get("jump").value=i+1;
+  get("previous").disabled=i===0;get("next").disabled=i+1>=list.length;
+  if(!item){node("p","暂无可审核记录");return;}
+  const selected=viewed(item);
+  const card=node("section"),grid=node("div",undefined,card);grid.className="grid";
+  if(mode==="pilot"){
+    node("h2","第 "+item.sample.review_order+" 条 · "+item.sample.qa_id,card);
+    const before=node("article",undefined,grid), after=node("article",undefined,grid);
+    node("h3","原问答",before);node("p",item.sample.question,before);node("p",item.sample.answer,before);
+    node("h3","修订问答",after);
+    const reviseQuestion=textField(after,"修订问题",selected.revised_question);
+    const reviseAnswer=textField(after,"修订答案",selected.revised_answer);
+    node("p","最近验证状态 "+(item.revised_status||"待运行"),after);
+    const decision=optionField(card,"人工决定",[["","未选"],["accept","接受"],["revise","修订"],
+       ["reject","拒绝"],["uncertain","不确定"]],selected.decision);
+    const revision=optionField(card,"修订方式",[["","未指定"],["revise_qa","修改问答"],
+       ["revise_evidence","只修复引文"]],selected.review_mode||item.revision_kind);
+    const comment=textField(card,"人工意见",selected.comment);
+    const reviewerLabel=node("label","审核标识（可空）",card);
+    const reviewer=node("input",undefined,reviewerLabel); reviewer.value=selected.reviewer||"";
+    const fields=Object.fromEntries(payload.metrics.map(k=>[k,optionField(card,k,[["","未填"],
+       ["pass","通过"],["fail","未通过"],["uncertain","不确定"]],selected.criteria[k])]));
+    for(const url of item.pdf_urls){const link=node("a","打开原始 PDF 对应物理页",card); link.href=url;link.target="_blank";link.rel="noopener";node("br",undefined,card);}
+    node("pre",item.spans.length?item.spans.map(r=>"第 "+r.page_number+" 页 · "+r.exact_quote).join("\n\n"):item.sample.source_passages.join("\n\n"),card);
+    form=()=>({...selected, decision:decision.value,review_mode:revision.value,comment:comment.value,
+       revised_question:reviseQuestion.value,revised_answer:reviseAnswer.value,reviewer:reviewer.value,
+       reviewed_at:new Date().toISOString(),criteria:Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.value]))});
+    const hints=()=>{
+      const n=Object.values(fields).filter(x=>!x.value).length, alerts=[];
+      if(n) alerts.push(n+" 项指标未填写");
+      const terms=v=>new Set((v.match(/\b[A-Z]{2,}[A-Z0-9-]*\b/g)||[]));
+      const before=terms(item.sample.question+" "+item.sample.answer), after=terms(reviseQuestion.value+" "+reviseAnswer.value);
+      if(before.size && after.size && ![...before].some(x=>after.has(x))) alerts.push("原题与修订稿的技术标识不重合，请核对主题");
+      if(revision.value==="revise_evidence" && (reviseQuestion.value.trim() || reviseAnswer.value.trim())) alerts.push("证据修订无需填写修订问答");
+      return alerts;
+    };
+    setNotice(hints().join("。"));
+    content.oninput=()=>{dirty=true;setNotice(["尚未保存",...hints()].join("。"));};
+  }else{
+    node("h2",item.pair_id+" · "+(i+1)+" / "+list.length,card);
+    for(const [label,key] of [["左侧","left"],["右侧","right"]]){
+      const col=node("article",undefined,grid);node("h3",label,col);
+      node("p",item[key].question||"无候选问答",col);node("p",item[key].answer||"",col);
+    }
+    node("pre",item.evidence,card);
+    const ref=node("a",item.source.version_id+" · 第 "+item.source.page_number+" 页",card);
+    ref.href=item.source.source_url;ref.target="_blank";ref.rel="noopener";
+    const choice=optionField(card,"科研质量偏好",[["","未选"],["left","左侧"],["right","右侧"],["tie","无差异"],["uncertain","不确定"]],selected.choice);
+    const note=textField(card,"依据及需要复查的问题",selected.comment);
+    form=()=>({pair_id:item.pair_id,choice:choice.value,comment:note.value,reviewed_at:new Date().toISOString()});
+    setNotice("版本对应关系保存在独立文件。");
+    content.oninput=()=>{dirty=true;setNotice("尚未保存");};
+  }
+}
+function navigate(nextMode,index){
+  if(dirty && !window.confirm("当前修改尚未保存。离开此条？")) return;
+  dirty=false;mode=nextMode;positions[mode]=index;render();
+}
+get("pilot").onclick=()=>navigate("pilot",positions.pilot);
+get("blind").onclick=()=>navigate("blind",positions.blind);
+get("previous").onclick=()=>navigate(mode,positions[mode]-1);
+get("next").onclick=()=>navigate(mode,positions[mode]+1);
+get("jump").onchange=()=>{const i=Number(get("jump").value)-1;if(i>=0&&i<items[mode].length) navigate(mode,i);};
+get("save").onclick=()=>{
+  if(!form) return;
+  const row=form(), key=row.qa_id||row.pair_id;
+  states[mode][key]=row;dirty=false;
+  try {localStorage.setItem(storageKey,JSON.stringify(states));setNotice("本条已保存。");}
+  catch {setNotice("本条暂存在当前页面。请导出后再关闭。");}
+};
+get("export").onclick=()=>{
+  if(dirty){setNotice("请先保存本条。");return;}
+  const records=Object.values(states[mode]);
+  if(mode==="pilot" && (records.length!==items.pilot.length || records.some(r=>!r.decision||!r.comment.trim()))){
+    setNotice("试点决定或审核意见未填完整，无法导出正式记录。");return;
+  }
+  const blob=new Blob([records.map(r=>JSON.stringify(r)).join("\n")+"\n"],{type:"application/x-ndjson"});
+  const url=URL.createObjectURL(blob), link=document.createElement("a");link.href=url;
+  link.download=mode==="pilot"?"quantumqa_manual_reviews.jsonl":"quantumqa_blind_reviews.jsonl";link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),500);
+};
+get("restore").onchange=async event=>{
+  if(!event.target.files.length) return;
+  if(dirty && !confirm("当前修改尚未保存。继续恢复？")) return;
+  try{
+    const lines=(await event.target.files[0].text()).split(/\r?\n/).filter(x=>x.trim()).map(JSON.parse);
+    const restored={};
+    for(const row of lines){
+      const key=row.qa_id||row.pair_id;
+      if(!key || Object.hasOwn(restored,key)||
+         (mode==="pilot" && (bindings.pilot[key]!==row.binding_sha256 || !row.criteria))||
+         (mode==="blind" && !Object.hasOwn(bindings.blind,key))) throw new Error("记录重复或绑定错误");
+      restored[key]=row;
+    }
+    Object.assign(states[mode],restored);dirty=false;render();setNotice("已恢复 "+lines.length+" 条。");
+  }catch(error){setNotice("恢复失败 · "+error.message);}
+};
+window.addEventListener("beforeunload",event=>{if(dirty){event.preventDefault();event.returnValue="";}});
+render();
+</script>
+</main></body></html>

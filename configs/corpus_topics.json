@@ -1,0 +1,19 @@
+{
+  "schema": "1.0",
+  "field_category": "quant-ph",
+  "start_date": null,
+  "end_date": null,
+  "topics": [
+    {"id":"stabilizer","quota":15,"terms":["quantum error correction","stabilizer code","Knill Laflamme conditions"]},
+    {"id":"surface","quota":15,"terms":["surface code","topological quantum code"]},
+    {"id":"qldpc","quota":10,"terms":["quantum LDPC","quantum low density parity check"]},
+    {"id":"fault_tolerance","quota":10,"terms":["fault tolerant quantum computation","fault-tolerant quantum computing"]},
+    {"id":"decoding","quota":10,"terms":["quantum error decoding","quantum error correction decoder","surface code decoding"]},
+    {"id":"qec_experiment","quota":10,"terms":["logical error rate","experimental quantum error correction","repeated quantum error correction"]},
+    {"id":"qsv","quota":5,"terms":["quantum subspace verification","subspace verification","verification of quantum subspaces"]},
+    {"id":"state_verification","quota":10,"terms":["quantum state verification","quantum process verification","verification of quantum states"]},
+    {"id":"fidelity","quota":5,"terms":["fidelity estimation","statistical verification","direct fidelity estimation"]},
+    {"id":"bosonic","quota":5,"terms":["bosonic quantum error correction","bosonic codes","Gottesman Kitaev Preskill"]},
+    {"id":"measurement","quota":5,"terms":["classical shadows","quantum measurement","shadow tomography"]}
+  ]
+}

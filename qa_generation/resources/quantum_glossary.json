@@ -1,0 +1,75 @@
+{
+  "homodyne measurement": [
+    "零差测量",
+    "同相测量"
+  ],
+  "homodyne detection": [
+    "零差探测",
+    "零差测量",
+    "同相探测"
+  ],
+  "homological": [
+    "同调的",
+    "同调"
+  ],
+  "stabilizer": [
+    "稳定子",
+    "稳定算符"
+  ],
+  "stabilizer state": [
+    "稳定子态",
+    "稳定态"
+  ],
+  "code distance": [
+    "码距",
+    "编码距离"
+  ],
+  "toric code": [
+    "环面码",
+    "环面编码"
+  ],
+  "transversal gate": [
+    "横向门",
+    "横贯门"
+  ],
+  "code surgery": [
+    "码手术",
+    "编码手术"
+  ],
+  "code deformation": [
+    "码变形",
+    "编码变形"
+  ],
+  "error-detecting code": [
+    "检错码",
+    "错误检测码"
+  ],
+  "error-correcting code": [
+    "纠错码",
+    "错误校正码"
+  ],
+  "gate teleportation": [
+    "量子门隐形传态",
+    "门传态"
+  ],
+  "spurious ZZ interaction": [
+    "寄生 ZZ 相互作用",
+    "杂散 ZZ 相互作用"
+  ],
+  "resource state": [
+    "资源态"
+  ],
+  "readout": [
+    "读出",
+    "读取"
+  ],
+  "genuine multipartite entanglement": [
+    "真正多体纠缠",
+    "真实多体纠缠",
+    "真正多方纠缠"
+  ],
+  "magic state cultivation": [
+    "魔法态培育",
+    "魔态培育"
+  ]
+}

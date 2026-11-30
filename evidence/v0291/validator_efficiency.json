@@ -1,0 +1,81 @@
+{
+  "both_primary_valid_same_evidence": {
+    "count": 3,
+    "new_tokens": 241,
+    "old_tokens": 1058
+  },
+  "call_budget": 24,
+  "calls_reserved": 8,
+  "claim_alignment": {
+    "answer_units": 120,
+    "coverage_units": 79,
+    "exact_quote_units": 79,
+    "extraneous_claims": 43,
+    "support_units": 55
+  },
+  "controls": {
+    "held": 2,
+    "independent_human_ground_truth": false,
+    "planned": 2
+  },
+  "exact_same_evidence_comparison": {
+    "count": 6,
+    "new_primary_output_tokens": 449,
+    "new_primary_seconds": 9.990880699944682,
+    "new_primary_technical_failures": 0,
+    "old_primary_format_or_anchor_failures": 3,
+    "old_primary_output_tokens": 2858,
+    "old_primary_seconds": 46.86549649992958,
+    "output_reduction_fraction": 0.8428971308607418
+  },
+  "historical_receipt_diagnosis": {
+    "exact_duplicate_claims": 0,
+    "full_quote_like_keys": 0,
+    "length_ends": {
+      "A_verify": 3,
+      "B_verify": 10
+    },
+    "maximum_reason_characters": 416,
+    "reason_fields_over_80_characters": 76,
+    "records": 68,
+    "thinking_prefixes": 0
+  },
+  "json_valid_after_bounded_repair": 8,
+  "policy": "qresearch-qa-admission-0.2.9.1",
+  "repairs": 0,
+  "revalidation": {
+    "candidates": 60,
+    "offline_model_calls": 0,
+    "reason_counts": {
+      "ACKNOWLEDGEMENT_POLLUTION": 4,
+      "APPROXIMATION_OVERGENERALIZATION": 1,
+      "CLAIM_QUOTE_MISMATCH": 4,
+      "CLAIM_UNCERTAIN": 9,
+      "CLAIM_UNSUPPORTED": 3,
+      "CONDITIONS_UNCONFIRMED": 6,
+      "MATH_OBJECT_MISMATCH": 1,
+      "NECESSITY_OVERGENERALIZATION": 1,
+      "NEEDS_TOPIC_REVIEW": 2,
+      "NUMERIC_EVIDENCE_MISMATCH": 4,
+      "REFERENCE_POLLUTION": 4,
+      "SCOPE_OVERGENERALIZATION": 1,
+      "TRUNCATED_QUOTE": 4,
+      "UNCOVERED_ANSWER_FACT": 21,
+      "UNSUPPORTED_MECHANISM": 1,
+      "UNVERIFIED_MATH": 3
+    },
+    "status_by_arm": {
+      "A": {
+        "admitted": 19,
+        "needs_review": 10,
+        "needs_topic_review": 1
+      },
+      "B": {
+        "admitted": 5,
+        "needs_review": 24,
+        "needs_topic_review": 1
+      }
+    }
+  },
+  "verified": 8
+}

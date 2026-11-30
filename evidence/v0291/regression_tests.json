@@ -1,0 +1,42 @@
+{
+  "frozen_milestones": {
+    "V0.2.8": {
+      "discovered": 108,
+      "failed": 0,
+      "passed": 108,
+      "seconds": 6.959,
+      "skipped": 0
+    },
+    "V0.2.9": {
+      "discovered": 118,
+      "failed": 0,
+      "passed": 118,
+      "seconds": 8.647,
+      "skipped": 0
+    },
+    "V0.2.9.1": {
+      "discovered": 133,
+      "failed": 0,
+      "passed": 133,
+      "seconds": 8.464,
+      "skipped": 0
+    }
+  },
+  "milestone_worktree_with_local_archive": {
+    "discovered": 133,
+    "failed": 0,
+    "passed": 133,
+    "seconds": 13.834,
+    "skipped": 0
+  },
+  "pdf_downloads": 0,
+  "public_checkout_without_local_archive": {
+    "discovered": 133,
+    "failed": 0,
+    "passed": 118,
+    "seconds": 10.441,
+    "skipped": 15
+  },
+  "qa_generation_runs": 0,
+  "real_model_calls": 0
+}

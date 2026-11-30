@@ -1,0 +1,88 @@
+{
+  "corpus_snapshot_id": "5cd996f54d1a7984cbacb98968e44877a69ab452a3f276bfe15caacf7439b7c8",
+  "criteria_complete": 10,
+  "criteria_missing_records": 90,
+  "dataset_id": "81f056a44d38113ec119db9f0d941ed77ef68a83f7f62c4f26af686b309a0f1f",
+  "decision_counts": {
+    "accept": 9,
+    "reject": 12,
+    "revise": 65,
+    "uncertain": 14
+  },
+  "historical_error_counts": {
+    "comment_pattern_counts": {
+      "ACKNOWLEDGEMENT_POLLUTION": 1,
+      "CLAIM_QUOTE_MISMATCH": 3,
+      "FORMULA_PARSE_ERROR": 3,
+      "INCOMPLETE_ANSWER": 17,
+      "INVALID_QUESTION": 1,
+      "LOW_INFORMATION_GAIN": 8,
+      "MISSING_SYMBOL_DEFINITION": 8,
+      "MISSING_THEOREM_CONDITION": 9,
+      "MODALITY_ERROR": 2,
+      "NUMERIC_ERROR": 2,
+      "QUANTIFIER_ERROR": 3,
+      "QUESTION_ANSWER_TAUTOLOGY": 15,
+      "REFERENCE_POLLUTION": 11,
+      "SCIENTIFIC_OVERGENERALIZATION": 16,
+      "SEMANTIC_DUPLICATE": 3,
+      "TABLE_STRUCTURE_LOSS": 1,
+      "TEMPORAL_SCOPE_ERROR": 2,
+      "TERMINOLOGY_ERROR": 14,
+      "TOC_POLLUTION": 1,
+      "TRUNCATED_EVIDENCE": 4,
+      "UNCLEAR_CONTEXT": 4,
+      "UNSUPPORTED_CLAIM": 4
+    },
+    "content_detector_counts": {
+      "ACKNOWLEDGEMENT_POLLUTION": 1,
+      "CLAIM_QUOTE_MISMATCH": 3,
+      "FORMULA_PARSE_ERROR": 2,
+      "LOW_INFORMATION_GAIN": 4,
+      "MISSING_SYMBOL_DEFINITION": 4,
+      "MISSING_THEOREM_CONDITION": 3,
+      "MODALITY_ERROR": 1,
+      "NUMERIC_ERROR": 2,
+      "QUANTIFIER_ERROR": 2,
+      "QUESTION_ANSWER_TAUTOLOGY": 4,
+      "REFERENCE_POLLUTION": 20,
+      "TABLE_STRUCTURE_LOSS": 1,
+      "TEMPORAL_SCOPE_ERROR": 1,
+      "TERMINOLOGY_ERROR": 3,
+      "TOC_POLLUTION": 1,
+      "TRUNCATED_EVIDENCE": 29,
+      "UNCLEAR_CONTEXT": 12,
+      "UNVERIFIED_MATH": 14
+    },
+    "original_difficulty": {
+      "intermediate": 100
+    },
+    "original_question_types": {
+      "algorithm_description": 14,
+      "comparison": 3,
+      "concept_definition": 7,
+      "experimental_result": 4,
+      "limitation": 4,
+      "research_method": 68
+    }
+  },
+  "imported": 100,
+  "reviewer_missing": 100,
+  "revision_counts": {
+    "revise_evidence": 1,
+    "revise_qa": 64
+  },
+  "revision_outcomes": {
+    "auto_admitted_originals": 5,
+    "auto_admitted_revisions_pending_reconfirmation": 39,
+    "counts": {
+      "auto_admitted": 44,
+      "needs_context": 30,
+      "rejected_human": 12,
+      "uncertain_human": 14
+    },
+    "evidence_only_fixed": 1,
+    "human_reconfirmed_revisions": 0,
+    "processed_revisions": 65
+  }
+}

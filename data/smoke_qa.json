@@ -1,0 +1,15 @@
+[
+  {
+    "id": "SMOKE-01",
+    "category": "QC",
+    "question": "请解释单量子比特的计算基。",
+    "answerable": true,
+    "reference_answer": "|0⟩、|1⟩构成标准正交基。",
+    "key_points": [
+      "两个基态",
+      "正交归一"
+    ],
+    "source": "",
+    "review_status": "pending"
+  }
+]

@@ -1,0 +1,49 @@
+{
+  "arms": {
+    "A": {
+      "admitted": 22,
+      "admitted_rate": 0.7333333333333333,
+      "executed": 30,
+      "first_pass_admitted": 22,
+      "information_gain_risk": 2,
+      "input_tokens": 20665,
+      "json_valid": 30,
+      "model_seconds": 101.8373159004841,
+      "output_tokens": 5184,
+      "receipts": 59,
+      "technical_errors_remaining": 0
+    },
+    "B": {
+      "admitted": 22,
+      "admitted_rate": 0.7333333333333333,
+      "executed": 30,
+      "first_pass_admitted": 13,
+      "information_gain_risk": 0,
+      "input_tokens": 25726,
+      "json_valid": 30,
+      "model_seconds": 309.70664659980685,
+      "output_tokens": 17599,
+      "receipts": 69,
+      "technical_errors_remaining": 0
+    }
+  },
+  "bounded_verification_repairs": {
+    "A": 3,
+    "B": 11
+  },
+  "completed_pairs": 30,
+  "evaluated_pairs": 30,
+  "human_ab_status": "pending",
+  "independent_works": 15,
+  "model": "qwen3.5:9b",
+  "planned_types": {
+    "algorithm_description": 8,
+    "comparison": 3,
+    "experimental_result": 5,
+    "limitation": 7,
+    "research_method": 7
+  },
+  "quantization": "Q4_K_M",
+  "requested_model_context": 4096,
+  "source_snapshot": "83140abcbbbb10da7a07422bcf031435ed280f3cd688968aad15a51983d98e3e"
+}
