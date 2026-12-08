@@ -211,13 +211,14 @@ def claim_alignment(answer, claim):
     return matched
 
 
-def quote_support_risks(unit, refs):
+def quote_support_risks(unit, refs, *, display_texts=None):
     text=unit["answer_span"]
-    prose=visible(" ".join(r.get("text","") for r in refs))
+    excerpts = display_texts if display_texts is not None else [r.get("text","") for r in refs]
+    prose=visible(" ".join(excerpts))
     problems=set()
     if not refs:
         return {"EVIDENCE_MISSING"}
-    if any(TRAILING.search(visible(r.get("text",""))) for r in refs):
+    if any(TRAILING.search(visible(text)) for text in excerpts):
         problems.add("TRUNCATED_QUOTE")
     if any(not re.search(CONCEPTS[i][1],prose,re.I) for i in required_concepts(text)):
         problems.add("CLAIM_QUOTE_MISMATCH")
@@ -236,9 +237,11 @@ def quote_support_risks(unit, refs):
     return problems
 
 
-def evaluate(index, qa, context_refs, bindings, *, validation_method, conditions_complete=True):
+def evaluate(index, qa, context_refs, bindings, *, validation_method, conditions_complete=True,
+             units=None, quote_checker=None):
     """Apply the same final policy to fresh, historical, repaired and resumed QA."""
-    units=answer_units(qa.get("answer",""))
+    units=answer_units(qa.get("answer","")) if units is None else units
+    units_by_id={unit["unit"]:unit for unit in units}
     reasons=admission_preflight(index,qa,context_refs)
     reasons.update(scientific_risks(qa.get("question",""),qa.get("answer",""),[r.get("text","") for r in context_refs]))
     covered={}
@@ -246,17 +249,17 @@ def evaluate(index, qa, context_refs, bindings, *, validation_method, conditions
     allowed_sources={(r.get("version_id"),r.get("artifact_sha256")) for r in context_refs}
     for binding in bindings:
         ids=([binding["unit"]] if "unit" in binding else claim_alignment(qa.get("answer",""),binding.get("claim","")))
-        if not ids or any(type(n) is not int or not 1<=n<=len(units) for n in ids):
+        if not ids or any(type(n) is not int or n not in units_by_id for n in ids):
             extraneous.append({"label":"EXTRANEOUS_CLAIM","claim":binding.get("claim"),"unit":binding.get("unit")})
             continue
         for i in ids:
-            unit=units[i-1]
+            unit=units_by_id[i]
             quotes=binding.get("quotes",[])
             exact={reason for ref in quotes for reason in reference_reasons(index,ref)}
             integrity=bool(quotes) and not exact & {"QUOTE_TEXT_MISMATCH","EVIDENCE_PROVENANCE_MISMATCH"}
             if any((r.get("version_id"),r.get("artifact_sha256")) not in allowed_sources for r in quotes):
                 exact.add("OUT_OF_CONTEXT_EVIDENCE")
-            errors=exact|quote_support_risks(unit,quotes)
+            errors=exact|(quote_checker(unit,binding) if quote_checker else quote_support_risks(unit,quotes))
             if binding.get("support")!="supported":
                 errors.add("CLAIM_"+("UNSUPPORTED" if binding.get("support")=="unsupported" else "UNCERTAIN"))
             key=fingerprint([POLICY,qa.get("answer",""),i])

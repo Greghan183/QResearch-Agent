@@ -9,6 +9,17 @@ class ModelError(RuntimeError):
     """对外暴露不包含密钥或请求正文的错误。"""
 
 
+class OllamaError(ModelError):
+    """Structured local transport diagnostics without request or response bodies."""
+
+    def __init__(self, message, *, model, url, http_status=None, kind="model_runtime_error"):
+        super().__init__(message)
+        self.model = model
+        self.url = url
+        self.http_status = http_status
+        self.kind = kind
+
+
 def _safe_error(exc):
     # 输出底层异常诊断信息，不打印密钥和请求正文
     cause = exc
@@ -153,19 +164,33 @@ class OllamaClient:
     def __exit__(self, *_):
         self.http.close()
 
-    def _request(self, method, route, **kwargs):
+    def _request(self, method, route, *, with_status=False, **kwargs):
         import httpx
 
+        url = str(self.http.base_url.join(route))
+        response = None
         try:
             response = self.http.request(method, route, **kwargs)
             response.raise_for_status()
+        except httpx.HTTPError as exc:
+            status = response.status_code if response is not None else None
+            raise OllamaError(
+                f"Ollama {route}: {type(exc).__name__}" + (f" HTTP {status}" if status is not None else ""),
+                model=self.model_name, url=url, http_status=status,
+            ) from exc
+        try:
             data = response.json()
-        except (httpx.HTTPError, ValueError) as exc:
-            status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
-            raise ModelError(f"Ollama {route}: {type(exc).__name__}{f' HTTP {status}' if status else ''}") from exc
+        except ValueError as exc:
+            raise OllamaError(
+                f"Ollama {route}: expected a JSON response",
+                model=self.model_name, url=url, http_status=response.status_code, kind="structured_output_error",
+            ) from exc
         if not isinstance(data, dict):
-            raise ModelError(f"Ollama {route}: expected a JSON object")
-        return data
+            raise OllamaError(
+                f"Ollama {route}: expected a JSON object",
+                model=self.model_name, url=url, http_status=response.status_code, kind="structured_output_error",
+            )
+        return (data, response.status_code) if with_status else data
 
     def identity(self):
         import re
@@ -185,16 +210,24 @@ class OllamaClient:
         from time import perf_counter
 
         start = perf_counter()
-        data = self._request("POST", "/api/chat", json={
+        data, status = self._request("POST", "/api/chat", with_status=True, json={
             "model": self.model_name, "messages": messages, "format": schema, "think": False,
             "stream": False, "keep_alive": "5m", "options": {
                 "temperature": 0, "seed": seed, "num_ctx": context, "num_predict": output_tokens,
             },
         })
+        if isinstance(data.get("error"), str):
+            raise OllamaError(
+                "Ollama reported an application error", model=self.model_name,
+                url=str(self.http.base_url.join("/api/chat")), http_status=status,
+            )
         message = data.get("message") or {}
         if not isinstance(message, dict):
-            raise ModelError("Ollama returned an invalid message container")
+            raise OllamaError(
+                "Ollama returned an invalid message container", model=self.model_name,
+                url=str(self.http.base_url.join("/api/chat")), http_status=status, kind="structured_output_error",
+            )
         return {"text": message.get("content"), "model": data.get("model"),
                 "done": data.get("done"), "done_reason": data.get("done_reason"),
                 "input_tokens": data.get("prompt_eval_count"), "output_tokens": data.get("eval_count"),
-                "elapsed_seconds": perf_counter()-start, "load_ns": data.get("load_duration")}
+                "elapsed_seconds": perf_counter()-start, "load_ns": data.get("load_duration"), "http_status": status}

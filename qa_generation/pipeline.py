@@ -165,10 +165,12 @@ def stage_gate(args, config):
     config["previous_qa"] = {"path": str(args.previous_qa.resolve()), "dataset_id": qa["dataset_id"]}
 
 
-def budget(queue, settings, maximum_tokens):
+def budget(queue, settings, maximum_tokens, *, reserve_extra=None):
     charges = {"qa_calls_reserved": (1, settings["max_calls"]),
                "qa_token_ceiling_reserved": (maximum_tokens, settings["max_tokens"])}
     with queue.transaction():
+        if reserve_extra is not None:
+            reserve_extra()
         for name, (amount, maximum) in charges.items():
             if queue.used(name) + amount > maximum:
                 raise BudgetExceeded(name)
@@ -177,18 +179,24 @@ def budget(queue, settings, maximum_tokens):
                              "ON CONFLICT(name) DO UPDATE SET used=used+excluded.used", (name, amount))
 
 
-def request(root, queue, settings, client, item, name, messages, schema, tokens):
-    binding = fingerprint([item["input_hash"], item["config_hash"], name, messages, schema, tokens])
+def request_binding(item, name, messages, schema, tokens):
+    return fingerprint([item["input_hash"], item["config_hash"], name, messages, schema, tokens])
+
+
+def request(root, queue, settings, client, item, name, messages, schema, tokens, *, reserve_extra=None):
+    binding = request_binding(item, name, messages, schema, tokens)
     directory = root/"raw"/item["task_id"][:24]
     saved = directory/(name + ".json")
     if saved.is_file():
+        if reserve_extra is not None:
+            raise BudgetExceeded("Concurrent or unbound receipt")
         result = read_json(saved)
         if result["request_sha256"] != binding or result["response_sha256"] != fingerprint(result["response"]):
             raise ValueError("Stored response failed integrity validation")
         return result["response"]
     if not client:
         raise BudgetExceeded("offline_missing_response")
-    budget(queue, settings, settings["context"] + tokens)
+    budget(queue, settings, settings["context"] + tokens, reserve_extra=reserve_extra)
     attempt_start = time.perf_counter()
     try:
         raw = client.structured(messages, schema, seed=settings["seed"], context=settings["context"], output_tokens=tokens)
@@ -271,7 +279,7 @@ def process(root, queue, config, client, item, idx, refs, protected, index=None)
                      error_message=f"{stage}: {type(exc).__name__}")
 
 
-def frozen(root):
+def frozen(root, *, fixed_inputs=None):
     config = read_json(root/"plan.json")
     specs = list(rows(root/"task_inputs.jsonl"))
     if fingerprint(specs) != config["inputs_sha256"] or config["prompt_version"] not in {LEGACY_PROMPT, INDEXED_PROMPT, PROMPT_VERSION}:
@@ -279,6 +287,10 @@ def frozen(root):
     protected, provenance = read_baselines([Path(row["file"]) for row in config["protected"]])
     if provenance != config["protected"]:
         raise ValueError("Protected evaluation data changed; start a new campaign")
+    if fixed_inputs is not None:
+        if specs != fixed_inputs:
+            raise ValueError("Frozen fixed task evidence changed")
+        return config, specs, protected
     snapshot, eligible, _, _ = select(Path(config["snapshot_path"]), protected, config["settings"]["seed"])
     from .admission import body_fragments, policy_index
     index=policy_index(Path(config["snapshot_path"]).resolve())

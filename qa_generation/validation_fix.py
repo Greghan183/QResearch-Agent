@@ -35,9 +35,11 @@ TARGETED=(1,2,6,11,15,16,18,19,21,26)
 EXTRA=(23,27)
 
 
-def verifier_schema(unit_count,slot_count):
+def verifier_schema(unit_count, slot_count, *, require_complete=False):
+    # RAG adaptation can request a separate incremental supplement.
+    minimum = unit_count if require_complete else 1
     return object_schema({
-        "claims":{"type":"array","minItems":1,"maxItems":unit_count,"items":object_schema({
+        "claims":{"type":"array","minItems":minimum,"maxItems":unit_count,"items":object_schema({
             "unit":{"type":"integer","minimum":1,"maximum":unit_count},
             "slots":{"type":"array","maxItems":3,"uniqueItems":True,"items":{"type":"integer","minimum":1,"maximum":slot_count}},
             "support":{"enum":["s","n","u"]},
@@ -50,19 +52,20 @@ def verifier_schema(unit_count,slot_count):
 def verify_messages(qa, units, slots, repair=False):
     system=deepcopy(PROMPT)
     if repair:
-        system["content"]+=" 格式恢复：每个已给答案编号提交一项，原因仅填写枚举值。"
+        system["content"]+=" 格式恢复（完整替换）：返回所有已给答案编号各一次，原因仅填写枚举值。"
     data={"question":qa["question"],"answer":qa["answer"],
           "answer_units":{r["unit"]:r["answer_span"] for r in units},
           "evidence_slots":{i:anchor_text(group) for i,group in enumerate(slots,1)}}
     return [system,{"role":"user","content":json.dumps(data,ensure_ascii=False)}]
 
 
-def compact_bindings(parsed, units, slots):
+def compact_bindings(parsed, units, slots, *, require_complete=False):
+    expected = {item["unit"] for item in units} if require_complete else set(range(1, len(units) + 1))
     used=set()
     result=[]
     for claim in parsed["claims"]:
         unit=claim["unit"]
-        if type(unit) is not int or not 1<=unit<=len(units):
+        if type(unit) is not int or unit not in expected:
             raise ValueError("Answer unit outside verifier input")
         if unit in used:
             raise ValueError("Duplicate answer unit")
@@ -74,34 +77,39 @@ def compact_bindings(parsed, units, slots):
             raise ValueError("Supported answer unit lacks direct evidence")
         result.append({"unit":unit,"support":status,"reason_code":claim["reason_code"],
                        "quotes":[ref for i in claim["slots"] for ref in slots[i-1]]})
+    if require_complete and used != expected:
+        raise ValueError(f"Missing answer units: {sorted(expected - used)}")
     return result
 
 
 
-def invoke_verifier(root,queue,settings,client,item,qa,units,slots,model,stage="verify"):
-    schema=verifier_schema(len(units),len(slots))
+def invoke_verifier(root,queue,settings,client,item,qa,units,slots,model,stage="verify", *, request_fn=request):
+    schema=verifier_schema(len(units), len(slots), require_complete=True)
     metrics=[]
     for attempt in range(2):
         max_tokens=min(480,112+len(units)*42)+(100 if attempt else 0)
+        metric = {}
         try:
-            raw=request(root,queue,settings,client,item,stage+"_repair" if attempt else stage,
+            raw=request_fn(root,queue,settings,client,item,stage+"_repair" if attempt else stage,
                         verify_messages(qa,units,slots,repair=bool(attempt)),schema,max_tokens)
-            metrics.append({k:raw.get(k) for k in ("input_tokens","output_tokens","elapsed_seconds","done_reason")})
+            metric.update({k:raw.get(k) for k in ("input_tokens","output_tokens","elapsed_seconds","done_reason")})
+            metrics.append(metric)
             if raw.get("model")!=model:
                 raise ValueError("Different model responded")
             parsed=parse_response(raw,schema)
-            bindings=compact_bindings(parsed,units,slots)
+            bindings=compact_bindings(parsed, units, slots, require_complete=True)
             return bindings,parsed["conditions"]=="complete",True,metrics
-        except (ValidationError,ValueError,KeyError) as exc:
-            if metrics:
-                metrics[-1]["technical_error"]=str(exc).splitlines()[0][:180]
+        except (ValidationError, ValueError, KeyError) as exc:
+            if not metric:
+                metrics.append(metric)
+            metric.update(protocol_failure=True, technical_error=str(exc).splitlines()[0][:180])
         except ModelError as exc:
             metrics.append({"technical_error":str(exc)})
             break
     return [],False,False,metrics
 
 
-def verify_generated(root,queue,settings,client,item,qa,refs,index,model):
+def verify_generated(root,queue,settings,client,item,qa,refs,index,model, *, request_fn=request):
     units=answer_units(qa["answer"])
     slots=[]
     for ref in refs:
@@ -113,8 +121,11 @@ def verify_generated(root,queue,settings,client,item,qa,refs,index,model):
     if preflight or not units or not slots or len(units)>10:
         return {"policy":POLICY,"status":"needs_review",
                 "reasons":sorted(preflight or {"UNBOUNDED_OR_EMPTY_VERIFIER_INPUT"})}
-    bindings,complete,_,_=invoke_verifier(root,queue,settings,client,item,qa,units,slots,model,"screen")
+    bindings,complete,valid,metrics=invoke_verifier(root,queue,settings,client,item,qa,units,slots,model,"screen",
+                                                   request_fn=request_fn)
     outcome=evaluate(index,qa,refs,bindings,validation_method="compact_model_screened",conditions_complete=complete)
+    if not valid and any(m.get("protocol_failure") for m in metrics):
+        outcome["reasons"] = sorted(set(outcome["reasons"]) | {"PROTOCOL_FAILURE"})
     return {**outcome,"conditions_complete":complete}
 
 def original_bindings(qa):

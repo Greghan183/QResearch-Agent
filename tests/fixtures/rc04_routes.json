@@ -1,0 +1,42 @@
+[
+  {
+    "id": "R01",
+    "input": "帮我在文献库找标题包含 Diversity Methods 的论文。",
+    "expected": {"task_type": "find", "query_contains": "Diversity Methods", "paper_ids": [], "missing_parameters": []}
+  },
+  {
+    "id": "R02",
+    "input": "请从全库证据回答：稳定子码子空间验证有哪些局域测量方法？",
+    "expected": {"task_type": "ask_corpus", "paper_ids": [], "missing_parameters": []}
+  },
+  {
+    "id": "R03",
+    "input": "arXiv:2604.27824v1 用什么硬件做 GHZ 态保真度验证？",
+    "expected": {"task_type": "ask_paper", "paper_ids": ["2604.27824v1"], "missing_parameters": []}
+  },
+  {
+    "id": "R04",
+    "input": "请系统分析 arXiv:2411.08177v2 的方法、适用假设及局限。",
+    "expected": {"task_type": "analyze", "paper_ids": ["2411.08177v2"], "missing_parameters": []}
+  },
+  {
+    "id": "R05",
+    "input": "比较 arXiv:2504.01164v2 和 arXiv:1903.07404v2 的译码方法及性能指标口径。",
+    "expected": {"task_type": "compare", "paper_ids": ["2504.01164v2", "1903.07404v2"], "missing_parameters": []}
+  },
+  {
+    "id": "R06",
+    "input": "帮我定位 2604.27824v1 的 PDF 原文第 4 页，给出出处链接。",
+    "expected": {"task_type": "inspect_source", "paper_ids": ["2604.27824v1"], "page": 4, "missing_parameters": []}
+  },
+  {
+    "id": "R07",
+    "input": "在正式 Gold QA 里查找关键词「Pauli 分组」的已审核问答。",
+    "expected": {"task_type": "search_qa", "query_contains": "Pauli 分组", "paper_ids": [], "missing_parameters": []}
+  },
+  {
+    "id": "R08",
+    "input": "我想把 arXiv:2504.01164v2 和另一篇论文放在一起比较，看看译码方法有何不同。",
+    "expected": {"task_type": "compare", "paper_ids": ["2504.01164v2"], "missing_parameters": ["paper_ids"]}
+  }
+]

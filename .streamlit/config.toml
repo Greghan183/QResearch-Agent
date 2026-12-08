@@ -1,0 +1,29 @@
+[server]
+address = "127.0.0.1"
+headless = true
+fileWatcherType = "none"
+
+[browser]
+gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"
+
+[theme]
+base = "light"
+baseFontSize = 18
+font = "'Times New Roman', 'KaiTi', 'STKaiti', '楷体', 'Kaiti SC', serif"
+codeFont = "'Consolas', monospace"
+primaryColor = "#526849"
+backgroundColor = "#FAF9F5"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#292B26"
+linkColor = "#526849"
+borderColor = "#D8D9D1"
+baseRadius = "0.3rem"
+buttonRadius = "0.3rem"
+showWidgetBorder = true
+
+[theme.sidebar]
+backgroundColor = "#FAF9F5"
+secondaryBackgroundColor = "#FFFFFF"
