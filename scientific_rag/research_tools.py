@@ -13,6 +13,7 @@ from ingestion.storage import digest
 from qa_generation.admission import resolve_ref
 from .answer import INPUT, citation, tokens
 from .evidence_first import evidence_registry, generation_prompt, generation_schema, public_evidence
+from .question_contract import PROTOCOL, active_contract
 
 DIMENSIONS = {
     "research_question": r"\b(?:aims?|goal|objective|we study|we investigate|we address|problem)\b",
@@ -29,6 +30,7 @@ TOPIC_ALIASES = {
     "稳定子码": "stabilizer code", "译码": "decoding", "保真度": "fidelity",
 }
 PHYSICAL_CONTEXT = {"claim_status": "unreviewed_source_text", "math_formula_verified": False}
+
 
 
 def normalized(text):
@@ -100,9 +102,10 @@ def pack_one(index, question, hits, count, allowance, dimensions):
 
 class LiteratureTools:
     def __init__(self, index, *, catalog=None, dense=None, count=None, query_cache=None,
-                 gold=None, pdf_roots=(), pdf_paths=None, review_rows=()):
+                 gold=None, pdf_roots=(), pdf_paths=None, review_rows=(), retrieval=None):
         self.index, self.catalog, self.dense, self.count = index, catalog, dense, count
         self.query_cache, self.gold = query_cache, gold
+        self.retrieval = retrieval
         self.pdf_roots, self.pdf_paths, self.review_rows = pdf_roots, pdf_paths or {}, review_rows
         self.abstracts = {r["version_id"]: r["text"] for r in index.evidence.values()
                           if r["evidence_scope"] == "abstract"}
@@ -208,25 +211,32 @@ class LiteratureTools:
                            {"evidence": verified})
         return {"query": query, "matches": results, "total": len(found), "source": "authoritative_gold_read_only"}
 
-    def retrieve_evidence(self, question, version=None, *, top_k=5):
+    def retrieve_hits(self, question, version, top_k, *, feedback_query=None, broaden=False):
+        filters = {"version_id": version} if version else None
+        if self.retrieval is not None:
+            return self.retrieval.retrieve(question, filters=filters, feedback_query=feedback_query, broaden=broaden)
+        return self.dense.retrieve(question, top_k=top_k, query_cache=self.query_cache, filters=filters)
+
+    def retrieve_evidence(self, question, version=None, *, top_k=5, feedback_query=None, broaden=False):
         if version is not None:
             self.exact(version)
         if self.dense is None or self.count is None:
             raise ValueError("Dense retrieval and the local Qwen tokenizer are required")
-        hits = self.dense.retrieve(question, top_k=top_k, query_cache=self.query_cache,
-                                   filters={"version_id": version} if version else None)
+        hits = self.retrieve_hits(question, version, top_k, feedback_query=feedback_query, broaden=broaden)
         if version and any(hit["version_id"] != version for hit in hits):
             raise ValueError("Dense returned a hit outside the exact paper version")
-        registry, skipped = evidence_registry(self.index, question, hits, self.count)
-        return self.assembled(question, hits, registry, skipped)
+        contract = active_contract(question, version)
+        registry, skipped = evidence_registry(self.index, question, hits, self.count, contract=contract)
+        return self.assembled(question, hits, registry, skipped, contract=contract)
 
-    def assembled(self, question, hits, registry, skipped):
-        draft = generation_prompt(question, registry)
+    def assembled(self, question, hits, registry, skipped, *, contract=None):
+        draft = generation_prompt(question, registry, contract=contract)
         size = tokens(self.count, draft)
-        schema_tokens = self.count(json.dumps(generation_schema(registry), ensure_ascii=False,separators=(",",":")))
+        schema_tokens = self.count(json.dumps(generation_schema(registry, contract=contract), ensure_ascii=False,separators=(",",":")))
         if size > INPUT - 768 or size + schema_tokens > INPUT:
             raise ValueError("Evidence registry exceeds the existing generation budget")
-        return {"question": question, "hits": [hit_summary(hit) for hit in hits], "registry_skipped": skipped,
+        protocol = {"verification_protocol": PROTOCOL, "question_contract_task": contract.task_type} if contract else {}
+        return {**protocol, "question": question, "hits": [hit_summary(hit) for hit in hits], "registry_skipped": skipped,
                 "registry": [public_evidence(entry) for entry in registry], "input_tokens": size,
                 "schema_tokens": schema_tokens, "packed_hits": hits,
                 "status": "evidence_ready" if registry else "no_admissible_evidence"}
@@ -255,8 +265,7 @@ class LiteratureTools:
             raise ValueError("The question leaves insufficient evidence budget per paper")
         packed, diagnostics = {}, {}
         for version in versions:
-            hits = self.dense.retrieve(question, top_k=top_k, filters={"version_id":version},
-                                       query_cache=self.query_cache)
+            hits = self.retrieve_hits(question, version, top_k)
             if any(hit["version_id"] != version for hit in hits):
                 raise ValueError("Dense returned a hit outside the exact paper version")
             packed[version], detail = pack_one(self.index, scoped, hits, self.count, allocation, dimensions)
@@ -285,4 +294,3 @@ class LiteratureTools:
         return {**result, "requested_question":question,"per_paper": details, "per_paper_token_cap":allocation,
                 "same_basis_comparison": "not_established_by_selected_evidence",
                 "paper_count": len(versions), "dimensions":list(dimensions)}
-

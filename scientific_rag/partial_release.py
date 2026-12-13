@@ -7,6 +7,7 @@ from .answer import CONTEXT, ResponseError, parse_completed_response, verificati
 from .claims import claim_units
 from .evidence_first import apply_verdict, evidence_registry, initial_result, public_evidence, semantic_request, semantic_verdict
 from .research_agent import release_result
+from .question_contract import describe_refusal, from_assembly
 from .verification import independent_subset
 
 
@@ -41,6 +42,9 @@ def prepare_partial_release(assembled, research, versions, *, snapshot, run_id):
             or raw.get("verification_status") != "model_verified" or verification.get("status") != "admitted"):
         return prepared
 
+    contract = from_assembly(assembled)
+    if (verification.get("protocol_version") == 3) != (contract is not None):
+        return prepared
     rejected = {flag["unit"] for flag in flags}
     retained = [claim for claim in claims if claim["unit"] not in rejected]
     unit_ids = {claim["unit"] for claim in retained}
@@ -51,7 +55,7 @@ def prepare_partial_release(assembled, research, versions, *, snapshot, run_id):
     registry = {entry["citation_id"]: entry for entry in raw["evidence_registry"]}
     evidence_ids = list(dict.fromkeys(cid for claim in retained for cid in claim["evidence"]))
     messages, schema = semantic_request(assembled["question"], retained, [registry[cid] for cid in evidence_ids],
-                                        subset=True)
+                                        subset=True, contract=contract)
     request = {"messages": messages, "schema": schema,
                "options": {"seed": 30, "context": CONTEXT, "output_tokens": verification_budget(len(retained))},
                "snapshot": snapshot, "source_run": run_id, "allowed_versions": list(versions)}
@@ -85,7 +89,9 @@ def complete_partial_release(assembled, tools, research, versions, receipt, *, r
         plan["receipt"] = receipt
         reason = "subset_evidence_changed"
         try:
-            registry, skipped = evidence_registry(tools.index, assembled["question"], assembled["packed_hits"], tools.count)
+            contract = from_assembly(assembled)
+            registry, skipped = evidence_registry(tools.index, assembled["question"], assembled["packed_hits"],
+                                                  tools.count, contract=contract)
             if ([public_evidence(item) for item in registry] != raw["evidence_registry"]
                     or skipped != raw["registry_skipped"] or assembled["registry"] != raw["evidence_registry"]):
                 raise ValueError("Subset evidence differs from the original registry")
@@ -96,7 +102,7 @@ def complete_partial_release(assembled, tools, research, versions, receipt, *, r
 
             reason = "subset_response_invalid"
             parsed = parse_completed_response(receipt["response"], request["schema"], request["options"]["output_tokens"])
-            verdict = semantic_verdict(tools.index, assembled["question"], claims, selected, parsed)
+            verdict = semantic_verdict(tools.index, assembled["question"], claims, selected, parsed, contract=contract)
             plan["verification"] = verdict
             new_issues = claim_issues(claims, verdict)
             candidate = {"claims": claims, "citations": [
@@ -105,7 +111,7 @@ def complete_partial_release(assembled, tools, research, versions, receipt, *, r
             if "comparison" in raw:
                 # The existing subset verifier approves independent claims. Pair relations need separate re-verification.
                 subset_result["comparison"] = {"dimensions": raw["comparison"]["dimensions"], "links": []}
-            screened = apply_verdict(subset_result, verdict)
+            screened = describe_refusal(apply_verdict(subset_result, verdict), contract)
             reason = screened.get("reason") or "subset_verification_failed"
             if screened["status"] in {"answer", "partial"}:
                 checked = release_result(screened, versions, require_all_papers=require_all_papers)
@@ -126,5 +132,6 @@ def complete_partial_release(assembled, tools, research, versions, receipt, *, r
                                 "verification_status": "unverified", "citations": [],
                                 "claim_issues": result["published"]["claim_issues"] + new_issues,
                                 "verification_reasons": plan.get("verification", {}).get("reasons", [])}
+        describe_refusal(result["published"], from_assembly(assembled))
     plan.update(status=status, required_model_requests=0)
     return result

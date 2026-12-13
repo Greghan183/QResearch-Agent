@@ -72,7 +72,7 @@ class ResearchSession(BaseModel):
         if task == "ask":
             task = "ask_paper" if inputs.get("paper") else "ask_corpus"
         if "tool_output" in result:
-            if task in {"ask", "ask_corpus", "ask_paper", "analyze", "compare", "inspect_source"}:
+            if task in {"ask", "ask_corpus", "ask_paper", "explore", "analyze", "compare", "inspect_source"}:
                 paper = output.get("version_id") if task == "inspect_source" else inputs.get("paper")
                 pair = tuple(inputs.get("papers", ()))
                 if (paper, pair) != (self.paper, self.comparison_papers) or not self.topic:

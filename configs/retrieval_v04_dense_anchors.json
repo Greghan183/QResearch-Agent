@@ -1,0 +1,11 @@
+{
+  "mode": "hybrid",
+  "dense_top_k": 20,
+  "sparse_top_k": 20,
+  "rrf_k": 60,
+  "candidates": 20,
+  "dense_anchor_count": 5,
+  "rewrites": 0,
+  "context_optimization": false,
+  "feedback": false
+}

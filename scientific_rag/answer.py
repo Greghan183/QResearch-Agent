@@ -77,6 +77,42 @@ FABRICATED_REFERENCE = re.compile(
     r"https?://|arxiv\s*:|\b\d{4}\.\d{4,5}v\d+\b|\b10\.\d{4,9}/|\[\s*\d+\s*\]|(?:第\s*\d+\s*页)", re.I
 )
 
+BASELINE_SOURCE_LIMIT = "模型未检索或核验文献。以下仅说明无法确定结论的原因或需要补充的信息。"
+SOURCE_SPECIFIC = re.compile(
+    r"论文|文献|作者|研究(?:报告|表明|显示|发现|指出)|《|》|"
+    r"(?:本|该)实验|实验(?:结果|发现|表明|显示|观察|数据|测得|报告)|"
+    r"实测(?:结果|数据|值)|\b(?:paper|study|authors?|et\s+al\.?|arxiv)\b|"
+    r"(?<!\d)\d{4}\.\d{4,5}(?:v\d+)?(?!\d)", re.I
+)
+UNBOUND_MARKUP = re.compile(r"[\[\]【】<>]|\bwww\.|\bdoi\b", re.I)
+INSUFFICIENCY_LEAD = re.compile(
+    r"^(?:无法|不能|不足以|不可|尚不能)|"
+    r"^(?:仅凭|仅根据|单凭|单靠|只凭|只知道)[^。！？]{0,80}(?:无法|不能|不足以|不可)"
+)
+LIMITATION_REASON = re.compile(r"因为|还需|需要|缺少|须有|取决于|不足以|才能|而非|不能|无法|只(?:能|影响)|仅影响")
+EMPIRICAL_ASSERTION = re.compile(
+    r"(?:实测|测得|观察到|发现了|实验证明|实验显示|报告了|记录了)|"
+    r"\b(?:measured|observed|reported|demonstrated|found)\b", re.I
+)
+
+
+def baseline_refusal(question, text):
+    """Keep a limited, source-neutral explanation on the no-retrieval path only."""
+    text = text.strip()
+    if FABRICATED_REFERENCE.search(text) or UNBOUND_MARKUP.search(text):
+        return {"refusal_kind": "unbound_reference"}
+    if (FABRICATED_REFERENCE.search(question) or SOURCE_SPECIFIC.search(question)
+            or SOURCE_SPECIFIC.search(text) or EMPIRICAL_ASSERTION.search(text)):
+        return {"refusal_kind": "literature_evidence_required"}
+    clauses = [part.strip() for part in re.split(r"[。！？；\n]+", text) if part.strip()]
+    if not clauses or not INSUFFICIENCY_LEAD.match(clauses[0]):
+        return {"refusal_kind": "no_effective_answer"}
+    reasons = clauses[1:] or [INSUFFICIENCY_LEAD.sub("", clauses[0], count=1)]
+    if not all(LIMITATION_REASON.search(part) for part in reasons):
+        return {"refusal_kind": "no_effective_answer"}
+    return {"refusal_kind": "insufficient_information_explained",
+            "refusal_explanation": f"{BASELINE_SOURCE_LIMIT}\n{text}"}
+
 
 class ResponseError(ValueError):
     def __init__(self, code, message):
@@ -408,7 +444,7 @@ def answer(index, question, hits, count, client, *, baseline=False, debug=False,
     except (ModelError, ValidationError, ValueError) as exc:
         return failure(result, exc, debug=debug)
     if baseline and draft["status"] == "refused":
-        return {**result, "reason": "model_refused"}
+        return {**result, "reason": "model_refused", **baseline_refusal(question, draft["answer"])}
     if not baseline:
         if scope_only_draft(draft) or not draft["answer"].strip():
             return {**result, "reason": "insufficient_evidence_candidate"}

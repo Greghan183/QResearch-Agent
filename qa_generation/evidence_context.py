@@ -4,7 +4,7 @@ from collections import defaultdict
 import re
 
 from ingestion.corpus_snapshot import verify
-from ingestion.evidence import canonical_text
+from ingestion.evidence import canonical_text, evidence_content_hash
 from ingestion.parsers.schema import fingerprint
 from .evidence_selector import source_valid
 from .review_feedback import read_jsonl
@@ -110,11 +110,14 @@ class EvidenceIndex:
         paper = self.papers[record["version_id"]]
         is_latex = record["evidence_scope"]=="verified_equation"
         raw = record["raw_latex"] if is_latex else record["text"]
+        hash_options = {evidence_content_hash(record["text"], record["raw_latex"], equation=is_latex)}
+        if is_latex:  # Existing frozen equation records used an empty textual component.
+            hash_options.add(fingerprint(["", raw]))
         if not (isinstance(raw,str) and source_valid(source) and source["version_id"] == record["version_id"]
                 and version["work_id"] == record["work_id"] and record["page_number"] in paper["processed_pages"]
                 and version["pdf_sha256"] == paper["pdf_sha256"] == source["artifact_sha256"]
                 and 0 <= start < end <= len(raw)
-                and record["normalized_content_hash"] == fingerprint([canonical_text(raw),record["raw_latex"]])):
+                and record["normalized_content_hash"] in hash_options):
             raise ValueError("Evidence source, PDF hash or span is inconsistent")
         return {"evidence_id":record["evidence_id"],"version_id":record["version_id"],"work_id":record["work_id"],
                 "page_number":record["page_number"],"bbox":record["bbox"],"source_url":source["source_url"],

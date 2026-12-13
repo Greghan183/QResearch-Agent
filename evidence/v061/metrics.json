@@ -1,0 +1,64 @@
+{
+  "release": "V0.6.1",
+  "date": "2026-12-13",
+  "release_regression": {
+    "scope": "public targeted offline suite",
+    "passed": 117,
+    "subtests_passed": 14,
+    "local_model_requests": 0
+  },
+  "historical_regressions": {
+    "v06": {
+      "passed": 76,
+      "subtests_passed": 7
+    },
+    "v061_review_preparation": {
+      "passed": 26,
+      "subtests_passed": 2
+    },
+    "v061_qa_revision": {
+      "passed": 5
+    }
+  },
+  "corpus": {
+    "open_papers": 500,
+    "open_chunks": 14332,
+    "technical_papers": 531,
+    "technical_chunks": 15601,
+    "source_collections": 7
+  },
+  "independent_retrieval": {
+    "questions": 6,
+    "reference_spans": 9,
+    "complete_top5_before": 5,
+    "complete_top5_after": 8,
+    "mrr5_before": 0.337,
+    "mrr5_after": 0.5407,
+    "complete_registry_8192_baseline": 5,
+    "complete_registry_8192_reranked": 8
+  },
+  "third_qa_pilot": {
+    "candidates": 30,
+    "screened": 24,
+    "program_initial_admission": 14,
+    "pending_review": 16,
+    "new_gold": 0,
+    "local_model_requests": 54,
+    "automatic_retries": 0
+  },
+  "reviews": {
+    "ai_assisted_imported": 70,
+    "state": "ai_assisted_pending_human_confirmation",
+    "public_quarantined": 38,
+    "public_template_excluded": 31
+  },
+  "historical_model_requests": {
+    "scientific": 97,
+    "qa_production": 106
+  },
+  "integrity": {
+    "historical_objects": 1500,
+    "subsequent_archives": 232,
+    "changed": 0
+  }
+}

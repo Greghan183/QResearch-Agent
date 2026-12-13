@@ -13,6 +13,8 @@ from web_demo.backend import COLLECTION, SNAPSHOT, QueryError, ollama_status, op
 
 CSS = Path(__file__).with_name("styles.css")
 STATUS_TEXT = {
+    "question_contract_review_required": "题意覆盖需要复核",
+    "scientific_conditions_review_required": "科学条件或引用支持需要复核",
     "insufficient_answer_coverage": "论断没有覆盖所问内容",
     "citation_verification_failed": "引文未能支持候选论断",
     "insufficient_evidence_candidate": "现有证据不足以形成可核验论断",
@@ -52,6 +54,7 @@ DIMENSION_LABELS = {"research_question": "研究问题", "method": "核心方法
 BASIS_LABELS = {"noise_model": "噪声模型", "setup": "实验设置", "metric": "性能指标"}
 BASIS_STATES = {"matched": "一致", "different": "不同", "unknown": "证据不足"}
 TASK_LABELS = {TaskType.FIND: "文献查找", TaskType.ASK_CORPUS: "全库科研问答", TaskType.ASK_PAPER: "指定论文问答",
+               TaskType.EXPLORE: "科研探索",
                TaskType.ANALYZE: "单论文分析", TaskType.COMPARE: "双论文比较", TaskType.INSPECT_SOURCE: "原文定位",
                TaskType.SEARCH_QA: "Gold QA 查询", TaskType.GENERAL_KNOWLEDGE: "基础知识"}
 ANSWER_MODES = {AnswerMode.AUTO: "自动回答", AnswerMode.GENERAL: "基础知识", AnswerMode.LITERATURE: "文献研究"}
@@ -141,6 +144,8 @@ def registry_html(entries, *, show_locations=False):
         source = entry["sources"][0]
         pages = "、".join(map(str, dict.fromkeys(item["page_number"] for item in entry["sources"])))
         summary = f"PDF 第 {pages} 页" if show_locations else source["title"]
+        if (entry.get("section") or "").strip().casefold() in {"abstract", "摘要"}:
+            summary += " · PDF 摘要"
         marker = ' <span class="qr-cited">已引用</span>' if entry["cited"] else ""
         text = (f'<blockquote class="qr-evidence-text">{markup(entry["text"])}</blockquote>'
                 if entry["text"] is not None else '<p class="qr-note">摘录的公开展示许可未确认，可打开原论文核对。</p>')
@@ -211,6 +216,19 @@ def render_paper_evidence(assembled, *, published, expanded=True):
         note("同口径可比性待核验 · 当前页面仅显示检索证据。")
 
 
+def render_references(citations):
+    versions = {}
+    for citation in citations:
+        for source in citation.get("sources", ()):
+            row = versions.setdefault(source["version_id"], {"title": source["title"], "pages": {}})
+            row["pages"][source["page_number"]] = source["url"]
+    if versions:
+        st.markdown("**参考文献**")
+    for version, row in versions.items():
+        pages = " · ".join(source_link(url, f"第 {page} 页") for page, url in sorted(row["pages"].items()))
+        st.html(f'<p class="qr-note">{markup(row["title"])} · arXiv:{markup(version)} · {pages}</p>')
+
+
 def render_result(result, *, chat=False):
     answer = result["answer"]
     assembled = result.get("tool_output")
@@ -237,6 +255,9 @@ def render_result(result, *, chat=False):
         elif not comparing:
             with st.container(key="qr_answer"):
                 st.markdown(answer["answer"])
+        if answer.get("question_followup"):
+            note(answer["question_followup"])
+        render_references(answer.get("citations", ()))
     elif answer and answer["status"] == "pending_subset_verification":
         note("候选子集待重新核验 · 未发布科研回答")
     elif answer:
@@ -250,7 +271,10 @@ def render_result(result, *, chat=False):
     needs_confirmation = (answer and answer["status"] not in {"answer", "partial"}) or (
         assembled and assembled["status"] == "no_admissible_evidence"
     )
-    if needs_confirmation:
+    explanation = (answer or {}).get("refusal_explanation")
+    if explanation:
+        note(explanation)
+    elif needs_confirmation and not result.get("error") and (answer or {}).get("status") != "error":
         question = result["inputs"].get("question")
         detail = f"问题：{question}" if question else ""
         note(f"{scope}的证据尚无法确认本轮所问的结论。{detail}")
@@ -451,7 +475,9 @@ def render_routed_output(result, *, chat=False):
     for match in output["matches"]:
         if result["task"] == TaskType.FIND:
             text = source_link(match.get("source_url"), match["title"])
-            status = "全文已入库" if match["fulltext_status"] == "technically_admitted" else "仅书目记录"
+            status = "全文已入库" if match["fulltext_status"] == "technically_admitted" else (
+                "书目与摘要 · 全文未入库" if match.get("abstract") else "仅书目记录"
+            )
             st.html(f'<div class="qr-compare-claim"><p>{text}</p><span>{markup(match["version_id"])} · {status}</span></div>')
         else:
             st.html(f'<div class="qr-compare-claim"><p>{markup(match["question"])}</p>'

@@ -2,6 +2,7 @@
 
 import re
 from contextlib import contextmanager
+from os import environ
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
@@ -12,12 +13,14 @@ from ingestion.external_source import REUSABLE
 from ingestion.parser_runner import read_json, write_json
 from llm_client import ModelError, OllamaClient
 from scientific_rag.general_knowledge import answer_general
+from scientific_rag.hybrid import RetrievalConfig
 from scientific_rag.partial_release import prepare_partial_release
-from scientific_rag.research_agent import CAMPAIGN, GOLD, invoke, local_tools, public_tool, recorded_model
+from scientific_rag.research_agent import CAMPAIGN, GOLD, empty_contract_result, invoke, local_tools, public_tool, recorded_model
 from scientific_rag.research_tools import formal_gold_rows
+from scientific_rag.retrieval_feedback import run_feedback
 from scientific_rag.router import (
-    EXACT_ARXIV, AnswerMode, TaskIntent, TaskType, execute_route, literature_followup, literature_required,
-    recognize_route, resolve_scope, routing_request, validate_plan,
+    EXACT_ARXIV, AnswerMode, TaskIntent, TaskType, execute_route, indexed_papers, literature_followup, literature_required,
+    recognize_route, resolve_scope, routing_request, unversioned_papers, validate_plan,
 )
 
 COLLECTION = "quantum_corpus_dense_data2_2"
@@ -87,7 +90,13 @@ class ResearchWorkspace:
 
     def ask_dialogue(self, question, session, *, selected=None, require_paper=False, live=False):
         try:
-            versions, origin = resolve_scope(question, session, selected=(selected.strip(),) if selected and selected.strip() else ())
+            if unversioned_papers(question):
+                versions, errors = indexed_papers(question, self.tools.index)
+                if errors:
+                    raise ValueError(" ".join(errors))
+                origin = "explicit"
+            else:
+                versions, origin = resolve_scope(question, session, selected=(selected.strip(),) if selected and selected.strip() else ())
         except ValueError as exc:
             raise QueryError(str(exc)) from exc
         if not versions and literature_followup(question, session) and (session.paper or session.comparison_papers):
@@ -172,7 +181,7 @@ class ResearchWorkspace:
             if not live:
                 raise QueryError("请确认使用本机模型生成基础知识回答。")
             result = self._run_general(question, session)
-        elif plan.task_type in {TaskType.ASK_CORPUS, TaskType.ASK_PAPER}:
+        elif plan.task_type in {TaskType.ASK_CORPUS, TaskType.ASK_PAPER, TaskType.EXPLORE}:
             result = self.ask(question, next(iter(plan.paper_ids), None), live=live, paper_source=plan.paper_source)
         elif plan.task_type == TaskType.ANALYZE:
             result = self._run(question, version=plan.paper_ids[0], task="analyze", live=live, paper_source=plan.paper_source)
@@ -221,6 +230,8 @@ class ResearchWorkspace:
         if papers:
             record["inputs"]["papers"] = list(papers)
         ledger = None
+        pipeline = getattr(self.tools, "retrieval", None)
+        feedback = bool(task == "ask" and pipeline and pipeline.config.feedback)
         try:
             # Qdrant Local, the encoder and the SQLite query cache are process-wide resources.
             with self.lock:
@@ -231,16 +242,27 @@ class ResearchWorkspace:
                 else:
                     assembled = self.tools.retrieve_evidence(question, version)
                 record["tool_output"] = assembled
-            if live and assembled["status"] == "evidence_ready":
+            if live and (assembled["status"] == "evidence_ready" or feedback):
                 versions = list(papers) or ([version] if version else list(dict.fromkeys(hit["version_id"] for hit in assembled["hits"])))
-                with recorded_model(work, task) as (ledger, model):
+                budget = recorded_model(work, task, feedback=True) if feedback else recorded_model(work, task)
+                with budget as (ledger, model):
                     if papers:
                         research = invoke(assembled, self.tools, model, versions, structured_compare=True)
                     else:
                         research = invoke(assembled, self.tools, model, versions, require_all_papers=version is not None)
+                    if feedback:
+                        assembled, research, trace = run_feedback(self.tools, assembled, research, model, invoke,
+                                                                  version=version, retrieval_lock=self.lock)
+                        record.update(tool_output=assembled, retrieval_feedback=trace)
+                        if not version:
+                            versions = list(dict.fromkeys(hit["version_id"] for hit in assembled["hits"]))
                     record["research_result"] = prepare_partial_release(assembled, research, versions,
                                                                         snapshot=self.tools.index.snapshot,
                                                                         run_id=work.name)
+            elif live:
+                empty = empty_contract_result(assembled)
+                if empty:
+                    record["research_result"] = empty
         except (OSError, KeyError, ValueError, RuntimeError, ModelError) as exc:
             record["error"] = {"type": type(exc).__name__, "reason": str(exc)}
         finally:
@@ -250,7 +272,8 @@ class ResearchWorkspace:
         return self.view(record)
 
     def view(self, record):
-        result = {key: value for key, value in record.items() if key not in {"research_result", "tool_output"}}
+        result = {key: value for key, value in record.items()
+                  if key not in {"research_result", "tool_output", "retrieval_feedback"}}
         research = record.get("research_result", {})
         answer = research.get("published")
         result["answer"] = answer
@@ -262,10 +285,12 @@ class ResearchWorkspace:
         cited = {citation["citation_id"] for citation in answer["citations"]} if answer else set()
         if "tool_output" in record:
             assembled = public_tool(record["tool_output"])
+            sections = {hit["chunk_id"]: hit["section"] for hit in assembled["hits"] if "section" in hit}
             registry = []
             for entry in assembled["registry"]:
                 sources = [source_view(self.tools.index, source) for source in entry["sources"]]
                 registry.append({"citation_id": entry["citation_id"], "sources": sources,
+                                 "section": sections.get(entry.get("chunk_id")),
                                  "math_status": entry["math_status"], "cited": entry["citation_id"] in cited,
                                  "text": entry["text"] if sources and all(s["display_allowed"] for s in sources) else None})
             result["tool_output"] = {**assembled, "registry": registry,
@@ -290,6 +315,8 @@ def open_workspace():
     if not snapshot.is_dir():
         raise FileNotFoundError(f"Data-2.2 快照目录不存在。请检查 {snapshot}")
     # Keep a single private Qdrant copy open for the Web process. Never take a lock on the original.
+    selected_config = environ.get("QRESEARCH_RETRIEVAL_CONFIG")
+    retrieval = RetrievalConfig.load(Path(selected_config)) if selected_config else None
     with TemporaryDirectory(prefix="qresearch-rc01-") as temporary:
-        with local_tools(snapshot, index_dir, Path(temporary), needs_dense=True, gold=GOLD) as tools:
+        with local_tools(snapshot, index_dir, Path(temporary), needs_dense=True, gold=GOLD, retrieval_config=retrieval) as tools:
             yield ResearchWorkspace(tools, RECEIPTS)

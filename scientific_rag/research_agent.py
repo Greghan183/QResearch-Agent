@@ -4,6 +4,7 @@ import argparse
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from shutil import copy2, copytree
+import os
 import re
 from tempfile import TemporaryDirectory
 from uuid import uuid4
@@ -17,7 +18,8 @@ from qa_generation.evidence_context import EvidenceIndex
 from . import dense
 from .chunks import TokenCounter, load_chunks
 from .comparison import published_comparison, run_comparison
-from .evidence_first import run_evidence_first
+from .evidence_first import initial_result, run_evidence_first
+from .question_contract import describe_refusal, from_assembly
 from .research_tools import DIMENSIONS, LiteratureTools, normalized
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,8 +29,8 @@ CAMPAIGN = DATA / "campaign-data-2-2"
 SCALE = DATA1 / "data2-1-scale"
 BASE = DATA1 / "data1-8-20261205-123205-f2802"
 GOLD = DATA1 / "gold" / "qa_gold.jsonl"
-DEFAULT_BGE = Path("D:/AI/models/bge-m3-5617a9f")
-DEFAULT_TOKENIZER = Path("D:/AI/models/qwen3.5-9b-tokenizer/tokenizer.json")
+DEFAULT_BGE = Path(os.getenv("QRESEARCH_BGE_PATH", "D:/AI/models/bge-m3-5617a9f"))
+DEFAULT_TOKENIZER = Path(os.getenv("QRESEARCH_QWEN_TOKENIZER", "D:/AI/models/qwen3.5-9b-tokenizer/tokenizer.json"))
 
 
 def active_assets():
@@ -43,7 +45,8 @@ def active_assets():
 
 @contextmanager
 def local_tools(snapshot, index_dir, work, *, needs_dense=False, needs_catalog=False, load_review=False,
-                bge_root=DEFAULT_BGE, tokenizer=DEFAULT_TOKENIZER, device="cuda", pdf_roots=(), gold=GOLD):
+                bge_root=DEFAULT_BGE, tokenizer=DEFAULT_TOKENIZER, device="cuda", pdf_roots=(), gold=GOLD,
+                retrieval_config=None):
     index = EvidenceIndex(snapshot)
     catalog, runner, count = None, None, None
     with ExitStack() as stack:
@@ -76,30 +79,46 @@ def local_tools(snapshot, index_dir, work, *, needs_dense=False, needs_catalog=F
                 for version, item in read_json(record).get("pdfs", {}).items():
                     if item.get("path"):
                         archived[version] = (Path(item["path"]),)
-        yield LiteratureTools(index, catalog=catalog, dense=runner, count=count, query_cache=work,
+        retrieval = None
+        if needs_dense and retrieval_config is not None:
+            from .hybrid import RetrievalPipeline
+
+            retrieval = RetrievalPipeline(retrieval_config, runner, catalog, index, cache=work)
+        yield LiteratureTools(index, catalog=catalog, dense=runner, count=count, query_cache=work, retrieval=retrieval,
                               gold=gold, pdf_roots=(*pdf_roots, SCALE / "corpus", BASE / "corpus"),
                               pdf_paths=archived, review_rows=supplements)
+
+
+class RequestBudgetError(ModelError):
+    kind = "request_budget_exhausted"
 
 
 class RecordedModel:
     """Reserve at most one generation and verification per task before transmission."""
 
-    def __init__(self, client, task, ledger, ledger_path):
+    def __init__(self, client, task, ledger, ledger_path, round_number=1):
         self.client = client
         self.model_name, self.http = client.model_name, client.http
         self.task, self.ledger, self.path = task, ledger, ledger_path
+        self.round_number = round_number
+
+    def next_round(self):
+        if self.round_number != 1 or self.ledger["maximum"] != 4:
+            raise ModelError("Feedback round not available")
+        return RecordedModel(self.client, self.task, self.ledger, self.path, round_number=2)
 
     def structured(self, messages, schema, **options):
-        existing = [row for row in self.ledger["requests"] if row["task"] == self.task]
+        existing = [row for row in self.ledger["requests"]
+                    if row["task"] == self.task and row.get("round", 1) == self.round_number]
         stages = ("general_generation",) if self.task == "general_knowledge" else ("generation", "verification")
         if len(existing) >= len(stages) or len(self.ledger["requests"]) >= self.ledger["maximum"]:
-            raise ModelError("Research request budget exhausted")
+            raise RequestBudgetError("Research request budget exhausted")
         purpose = stages[len(existing)]
         num = len(self.ledger["requests"]) + 1
         prefix = f"{num:02d}-{self.task}-{purpose}"
         request = self.path.parent / f"{prefix}.request.json"
         write_json(request, {"messages": messages, "schema": schema, "options": options, "stage": purpose})
-        row = {"task": self.task, "ordinal": num, "stage": purpose, "state": "RESERVED",
+        row = {"task": self.task, "ordinal": num, "round": self.round_number, "stage": purpose, "state": "RESERVED",
                "request_sha256": digest(request)[0]}
         self.ledger["requests"].append(row)
         write_json(self.path, self.ledger)
@@ -119,10 +138,11 @@ class RecordedModel:
 
 
 @contextmanager
-def recorded_model(work, task):
+def recorded_model(work, task, *, feedback=False):
     ledger_path = work / "ledger.json"
     with corpus_lock(work / "live-lock"), OllamaClient(timeout=180) as client:
-        ledger = {"maximum": 1 if task == "general_knowledge" else 2, "requests": [],
+        maximum = 1 if task == "general_knowledge" else 4 if feedback else 2
+        ledger = {"maximum": maximum, "requests": [],
                   "model": client.identity(), "qa_requests": 0}
         write_json(ledger_path, ledger)
         yield ledger, RecordedModel(client, task, ledger, ledger_path)
@@ -132,6 +152,9 @@ def release_result(result, versions, *, require_all_papers=True):
     """Bind the rendered answer to paper identity and flag unambiguous mismatches."""
     minimal = {key:result[key] for key in ("answer","status","citations","verification_status","review_status")}
     minimal["reason"] = result.get("reason")
+    for key in ("refusal_explanation", "question_followup"):
+        if key in result:
+            minimal[key] = result[key]
     lookup = {entry["citation_id"]:entry for entry in result.get("evidence_registry", [])}
     titles = {source["version_id"]: normalized(source.get("title")) for entry in lookup.values()
               for source in entry["sources"]}
@@ -204,11 +227,22 @@ def invoke(assembled, tools, model, versions, *, require_all_papers=True, struct
     if structured_compare:
         result = run_comparison(*inputs, versions, assembled["dimensions"])
     else:
-        result = run_evidence_first(*inputs, layer="C")
+        result = run_evidence_first(*inputs, layer="C", contract=from_assembly(assembled))
     if result.get("evidence_registry",[]) != assembled["registry"]:
         raise ValueError("The generation registry differs from the recorded evidence assembly")
     return {"published":release_result(result,versions,require_all_papers=require_all_papers),"raw_gate":result,
             "independent_scientific_review":"pending"}
+
+
+def empty_contract_result(assembled):
+    if assembled.get("status") != "no_admissible_evidence" or assembled.get("registry"):
+        return None
+    contract = from_assembly(assembled)
+    if contract is None:
+        return None
+    raw = describe_refusal({**initial_result("C"), "reason": "no_admissible_evidence",
+                            "evidence_registry": [], "registry_skipped": assembled["registry_skipped"]}, contract)
+    return {"published": release_result(raw, ()), "raw_gate": raw, "independent_scientific_review": "pending"}
 
 
 def options(parser):
@@ -230,6 +264,7 @@ def arguments(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     options(parser)
     parser.add_argument("--pdf-root",type=Path,action="append",default=[])
+    parser.add_argument("--retrieval-config", type=Path, help="Opt in to a retrieval configuration JSON")
     sub=parser.add_subparsers(dest="task",required=True)
     for name in ("find","search-papers","search-qa"):
         cmd=sub.add_parser(name)
@@ -258,7 +293,7 @@ def arguments(argv=None):
         if name in ("analyze","compare"):
             cmd.add_argument("--dimension",action="append",choices=list(DIMENSIONS))
         if name!="retrieve-evidence":
-            cmd.add_argument("--live",action="store_true",help="Explicitly run up to 2 local Ollama requests")
+            cmd.add_argument("--live",action="store_true",help="Run generation and verification, up to four total with feedback")
     return parser.parse_args(argv)
 
 
@@ -297,22 +332,38 @@ def main(argv=None):
     try:
         snapshot,index_dir=resolve_assets(args)
         needs_dense=args.task in {"ask","analyze","compare","retrieve-evidence"}
+        retrieval_config = None
+        if args.retrieval_config:
+            from .hybrid import RetrievalConfig
+
+            retrieval_config = RetrievalConfig.load(args.retrieval_config)
         with local_tools(snapshot,index_dir,work,needs_dense=needs_dense,needs_catalog=args.task=="read-paper",
                          load_review=args.task=="inspect-source",bge_root=args.bge_root,
-                         tokenizer=args.qwen_tokenizer,device=args.device,pdf_roots=args.pdf_root) as tools:
+                         tokenizer=args.qwen_tokenizer,device=args.device,pdf_roots=args.pdf_root,
+                         retrieval_config=retrieval_config) as tools:
             record["snapshot"]=tools.index.snapshot
             assembled,versions=execute(args,tools)
             record["tool_output"]=assembled
-            if getattr(args,"live",False) and assembled.get("status")=="evidence_ready":
+            feedback = bool(retrieval_config and retrieval_config.feedback and args.task == "ask")
+            if getattr(args,"live",False) and (assembled.get("status")=="evidence_ready" or feedback):
                 structured_compare = args.task == "compare" and len(versions) == 2
-                with recorded_model(work, args.task) as (ledger, model):
+                with recorded_model(work, args.task, feedback=feedback) as (ledger, model):
                     research = invoke(assembled, tools, model, versions, structured_compare=structured_compare)
+                    if feedback:
+                        from .retrieval_feedback import run_feedback
+
+                        assembled, research, trace = run_feedback(tools, assembled, research, model, invoke, version=args.paper)
+                        record.update(tool_output=assembled, retrieval_feedback=trace)
                     if structured_compare:
                         from .partial_release import prepare_partial_release
 
                         research = prepare_partial_release(assembled, research, versions,
                                                            snapshot=tools.index.snapshot, run_id=work.name)
                     record["research_result"] = research
+            elif getattr(args, "live", False):
+                empty = empty_contract_result(assembled)
+                if empty:
+                    record["research_result"] = empty
     except (OSError,KeyError,ValueError,RuntimeError,ModelError) as exc:
         record["error"]={"type":type(exc).__name__,"reason":str(exc)}
     record["model_requests"] = len(ledger["requests"]) if ledger is not None else 0
@@ -330,4 +381,3 @@ def main(argv=None):
 
 if __name__=="__main__":
     raise SystemExit(main())
-

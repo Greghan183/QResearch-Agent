@@ -1,0 +1,7 @@
+{
+  "mode": "dense",
+  "dense_top_k": 20,
+  "candidates": 20,
+  "evidence_packing": "p0",
+  "feedback": false
+}

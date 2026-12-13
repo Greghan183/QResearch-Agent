@@ -15,6 +15,10 @@ def canonical_text(text):
     return " ".join(unicodedata.normalize("NFC", text or "").split())
 
 
+def evidence_content_hash(text, latex=None, *, equation=False):
+    return fingerprint([canonical_text(latex if equation else text), latex])
+
+
 def doi(value):
     return DOI_PREFIX.sub("", value.strip()).lower() if value else None
 
@@ -59,7 +63,7 @@ def record(work, version, artifact, scope, kind, reference, *, text=None, latex=
         "text": text, "raw_latex": latex, "section_path": section or [],
         "page_number": page, "bbox": bbox, "char_start": start, "char_end": end,
         "offset_coordinate_system": coordinates, "source_reference": reference,
-        "normalized_content_hash": fingerprint([canonical_text(text), latex]),
+        "normalized_content_hash": evidence_content_hash(text, latex, equation=scope == "verified_equation"),
         "quality_status": quality, "review_status": review, "formula_risk": risk,
         "parser_name": parser.get("parser_name"), "parser_version": parser.get("parser_version"),
         "parser_config_hash": parser.get("parser_config_hash"), "license_status": artifact["license_status"],
@@ -189,7 +193,7 @@ def build_evidence(versions, bundle, external, *, condition_reviews=()):
         proof = {**equation, "evidence_id": "ev-" + fingerprint(["verified", equation["evidence_id"]]),
                  "evidence_scope": "verified_equation", "quality_status": "accepted",
                  "review_status": "verified", "raw_latex": formula["latex"],
-                 "normalized_content_hash": fingerprint(["", formula["latex"]]),
+                 "normalized_content_hash": evidence_content_hash(None, formula["latex"], equation=True),
                  "allowed_usage": ["scientific_evidence"]}
         verified.append(proof)
         linked = []

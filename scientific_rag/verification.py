@@ -196,7 +196,24 @@ def checked_conditions(conditions, supported):
     return checked
 
 
-def quote_checks(unit, binding, slots, repairs):
+def conclusion_for_numeric_check(question, answer):
+    """Remove only an exact leading symbolic premise explicitly supplied by the user."""
+    normalize = lambda value: re.sub(r"\s+", "", unicodedata.normalize("NFKC", value))
+    conditional = re.match(r"^当(?P<given>[^，,。；;]+?)时[，,](?P<conclusion>.+)$", answer)
+    if not conditional:
+        return answer
+    given = normalize(conditional["given"])
+    # Ignore descriptive prefixes while requiring an exact symbolic premise and delimiters.
+    expression = re.search(r"(?:满足|有)(.+)$", given)
+    formula = expression[1] if expression else given
+    if not re.fullmatch(r"[\dA-Za-zΑ-ω≤≥=<>+\-−*/^_().且与]+", formula) or not re.search(r"[≤≥=<>]", formula):
+        return answer
+    if re.search(r"(?:满足|假定|假设|给定|若)" + re.escape(formula) + r"[，,。；;]", normalize(question)):
+        return conditional["conclusion"]
+    return answer
+
+
+def quote_checks(unit, binding, slots, repairs, *, premise_question=None):
     displayed = []
     for n in binding.get("slots", []):
         if n in repairs:
@@ -205,17 +222,20 @@ def quote_checks(unit, binding, slots, repairs):
             displayed.extend(r["text"] for r in slots[n - 1])
     if not binding.get("slots"):
         displayed = [r["text"] for r in binding["quotes"]]
-    risks = quote_support_risks(unit, binding["quotes"], display_texts=displayed)
+    numeric_text = (conclusion_for_numeric_check(premise_question, unit["answer_span"])
+                    if premise_question is not None else unit["answer_span"])
+    risks = quote_support_risks(unit, binding["quotes"], display_texts=displayed, numeric_text=numeric_text)
     cited = set(scientific_numbers(visible(" ".join(displayed))))
-    if set(scientific_numbers(unit["answer_span"])) - cited:
+    if set(scientific_numbers(numeric_text)) - cited:
         risks.add("NUMERIC_EVIDENCE_MISMATCH")
     return risks
 
 
-def check(index, qa, units, slots, repairs, bindings, conditions_complete):
+def check(index, qa, units, slots, repairs, bindings, conditions_complete, *, premise_numbers=False):
     refs = [ref for group in slots for ref in group]
     return evaluate(index, qa, refs, bindings, units=units,
-                    quote_checker=lambda unit, binding: quote_checks(unit, binding, slots, repairs),
+                    quote_checker=lambda unit, binding: quote_checks(unit, binding, slots, repairs,
+                                                                  premise_question=qa["question"] if premise_numbers else None),
                     validation_method="rag_compact_model_screen", conditions_complete=conditions_complete)
 
 

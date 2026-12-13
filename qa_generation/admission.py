@@ -211,7 +211,7 @@ def claim_alignment(answer, claim):
     return matched
 
 
-def quote_support_risks(unit, refs, *, display_texts=None):
+def quote_support_risks(unit, refs, *, display_texts=None, numeric_text=None):
     text=unit["answer_span"]
     excerpts = display_texts if display_texts is not None else [r.get("text","") for r in refs]
     prose=visible(" ".join(excerpts))
@@ -227,12 +227,13 @@ def quote_support_risks(unit, refs, *, display_texts=None):
     def measured(value):
         return {re.match(r"[-\d.,e+]+",n)[0] for n in numbers(value)
                 if re.match(r"[-\d.,e+]+",n)}
-    if not measured(text)<=measured(prose):
+    numeric_text = text if numeric_text is None else numeric_text
+    if not measured(numeric_text)<=measured(prose):
         problems.add("NUMERIC_EVIDENCE_MISMATCH")
     def quantities(value):
         return {(n.replace("−","-"),UNIT_ALIASES.get(unit.casefold(),unit.casefold()))
                 for n,unit in UNIT_PATTERN.findall(visible(value))}
-    if not quantities(text)<=quantities(prose):
+    if not quantities(numeric_text)<=quantities(prose):
         problems.add("NUMERIC_UNIT_MISMATCH")
     return problems
 
