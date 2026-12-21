@@ -94,6 +94,12 @@ def run_comparison(index, question, hits, count, client, versions, dimensions):
             return {**result, "reason": "no_admissible_evidence"}
         prompt, schema = comparison_request(question, registry, versions, dimensions)
         draft = call_model(client, count, prompt, schema, result["calls"], "generate")
+        from . import delivery_v059
+        from . import candidate_v510
+        if candidate_v510.enabled():
+            draft = candidate_v510.normalize(question, draft, registry, schema, result, versions)
+        elif delivery_v059.enabled():
+            draft = delivery_v059.normalize(question, draft, registry, schema, result, versions)
         claims, links = comparison_candidate(draft, registry, versions)
         result["comparison"]["links"] = links
         used = list(dict.fromkeys(cid for claim in claims for cid in claim["evidence"]))

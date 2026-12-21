@@ -2,9 +2,9 @@
 
 import argparse
 from contextlib import ExitStack, contextmanager
+import os
 from pathlib import Path
 from shutil import copy2, copytree
-import os
 import re
 from tempfile import TemporaryDirectory
 from uuid import uuid4
@@ -149,6 +149,12 @@ def recorded_model(work, task, *, feedback=False):
 
 
 def release_result(result, versions, *, require_all_papers=True):
+    from . import delivery_v059
+    published = _release_result(result, versions, require_all_papers=require_all_papers)
+    return delivery_v059.project(result, published) if delivery_v059.enabled() else published
+
+
+def _release_result(result, versions, *, require_all_papers=True):
     """Bind the rendered answer to paper identity and flag unambiguous mismatches."""
     minimal = {key:result[key] for key in ("answer","status","citations","verification_status","review_status")}
     minimal["reason"] = result.get("reason")
@@ -346,15 +352,20 @@ def main(argv=None):
             record["tool_output"]=assembled
             feedback = bool(retrieval_config and retrieval_config.feedback and args.task == "ask")
             if getattr(args,"live",False) and (assembled.get("status")=="evidence_ready" or feedback):
+                from . import delivery_v059
+                scoped = bool(versions)
+                if delivery_v059.enabled() and not scoped and args.task == "ask":
+                    versions = list(dict.fromkeys(h["version_id"] for h in assembled["hits"]))
                 structured_compare = args.task == "compare" and len(versions) == 2
                 with recorded_model(work, args.task, feedback=feedback) as (ledger, model):
-                    research = invoke(assembled, tools, model, versions, structured_compare=structured_compare)
+                    research = invoke(assembled, tools, model, versions, structured_compare=structured_compare,
+                                      require_all_papers=scoped or not delivery_v059.enabled())
                     if feedback:
                         from .retrieval_feedback import run_feedback
 
                         assembled, research, trace = run_feedback(tools, assembled, research, model, invoke, version=args.paper)
                         record.update(tool_output=assembled, retrieval_feedback=trace)
-                    if structured_compare:
+                    if structured_compare or delivery_v059.enabled():
                         from .partial_release import prepare_partial_release
 
                         research = prepare_partial_release(assembled, research, versions,

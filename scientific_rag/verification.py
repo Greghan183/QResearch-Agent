@@ -224,6 +224,11 @@ def quote_checks(unit, binding, slots, repairs, *, premise_question=None):
         displayed = [r["text"] for r in binding["quotes"]]
     numeric_text = (conclusion_for_numeric_check(premise_question, unit["answer_span"])
                     if premise_question is not None else unit["answer_span"])
+    from . import candidate_v510
+    if candidate_v510.enabled():
+        bound_versions = {r.get("version_id") for r in binding["quotes"]}
+        numeric_text = candidate_v510.ID.sub(
+            lambda m: " " if bound_versions == {m[1].lower()} else m[0], numeric_text)
     risks = quote_support_risks(unit, binding["quotes"], display_texts=displayed, numeric_text=numeric_text)
     cited = set(scientific_numbers(visible(" ".join(displayed))))
     if set(scientific_numbers(numeric_text)) - cited:

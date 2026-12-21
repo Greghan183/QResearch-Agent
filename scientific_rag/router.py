@@ -252,6 +252,10 @@ def validate_plan(question, intent, index, *, session=None):
                 task = TaskType.COMPARE if len(mentioned) == 2 else TaskType.ASK_PAPER
     elif task == TaskType.GENERAL_KNOWLEDGE:
         mentioned, paper_source = (), "none"
+    from . import delivery_v059
+    if (delivery_v059.enabled() and task == TaskType.ANALYZE and not (mentioned or bare or intent.paper_ids or errors)
+            and not literature_required(question, session, index=index) and delivery_v059.general_theory(question)):
+        task = TaskType.GENERAL_KNOWLEDGE
     tool, _, required_papers = ROUTES[task]
     if not question.strip() or len(question) > MAX_INPUT_CHARS:
         errors.append("输入为空或超出长度限制。")

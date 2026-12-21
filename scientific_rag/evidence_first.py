@@ -46,6 +46,9 @@ MODEL_CITATION = re.compile(r"\[\s*E\d+\s*\]", re.I)
 MAX_CLAIMS = 4
 
 
+from . import candidate_v510 as candidate_path
+
+
 def wire(system, body):
     return [{"role": "system", "content": system},
             {"role": "user", "content": json.dumps(body, ensure_ascii=False, separators=(",", ":"))}]
@@ -121,6 +124,9 @@ def evidence_registry(index, question, hits, count, *, audit=None, strategy=None
     order = [(hit, group) for batch in chain(zip_longest(*preferred), zip_longest(*remainder))
              for hit, group in zip(hits, batch, strict=True) if group is not None]
 
+    if candidate_path.mode() == "aware" and strategy == "p0":
+        order = candidate_path.select(question, order, audit)
+
     def make_entry(hit, group):
         reasons = {reason for ref in group for reason in reference_reasons(index, ref)}
         if reasons:
@@ -190,7 +196,7 @@ def candidate_claims(parsed, registry, *, contract=None):
         if (len(units) != 1 or units[0]["type"] != "scientific_claim"
                 or units[0]["normalized_start"] != 0
                 or text[units[0]["normalized_end"]:].strip("。！？；.!?;")
-                or FABRICATED_REFERENCE.search(text) or MODEL_CITATION.search(text)):
+                or FABRICATED_REFERENCE.search(candidate_path.checked_text({**row, "text":text}, registry) if candidate_path.enabled() else text) or MODEL_CITATION.search(text)):
             raise ResponseError("invalid_candidate_claim", "A candidate item must contain one claim and no inline citation")
         ids = row["evidence"]
         if not ids or len(set(ids)) != len(ids) or not set(ids) <= available:
@@ -211,7 +217,7 @@ def candidate_claims(parsed, registry, *, contract=None):
 
 
 def semantic_request(question, claims, selected, *, subset=False, contract=None):
-    system = VERIFICATION
+    system = VERIFICATION + (candidate_path.RELATION if candidate_path.enabled() else "")
     if subset:
         system += ("\n这些论断是待独立重新核验的子集。只依据当前论断及其原文，检查是否保留全部必要条件、"
                    "是否无需被剔除的论断也能独立回答问题，以及实际覆盖范围。仅相关而没有回答问题时用 coverage=none。")
@@ -374,6 +380,13 @@ def run_layer(index, question, hits, count, client, *, layer, debug, contract, p
 
         draft = call_model(client, count, generation_prompt(question, registry, contract=contract),
                            generation_schema(registry, contract=contract), result["calls"], "generate")
+        from . import delivery_v059
+        if candidate_path.enabled():
+            draft = candidate_path.normalize(question, draft, registry,
+                generation_schema(registry, contract=contract), result)
+        elif delivery_v059.enabled():
+            draft = delivery_v059.normalize(question, draft, registry,
+                generation_schema(registry, contract=contract), result)
         claims = candidate_claims(draft, registry, contract=contract)
         used_ids = list(dict.fromkeys(item for claim in claims for item in claim["evidence"]))
         indexed = {item["citation_id"]: item for item in registry}
