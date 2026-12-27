@@ -11,19 +11,19 @@ toolbarMode = "minimal"
 
 [theme]
 base = "light"
-baseFontSize = 18
+baseFontSize = 16
 font = "'Times New Roman', 'KaiTi', 'STKaiti', '楷体', 'Kaiti SC', serif"
 codeFont = "'Consolas', monospace"
-primaryColor = "#526849"
-backgroundColor = "#FAF9F5"
+primaryColor = "#24624E"
+backgroundColor = "#F7F8F4"
 secondaryBackgroundColor = "#FFFFFF"
-textColor = "#292B26"
-linkColor = "#526849"
-borderColor = "#D8D9D1"
-baseRadius = "0.3rem"
-buttonRadius = "0.3rem"
+textColor = "#192A24"
+linkColor = "#205E49"
+borderColor = "#D8E2DB"
+baseRadius = "0.7rem"
+buttonRadius = "0.65rem"
 showWidgetBorder = true
 
 [theme.sidebar]
-backgroundColor = "#FAF9F5"
+backgroundColor = "#ECF2ED"
 secondaryBackgroundColor = "#FFFFFF"

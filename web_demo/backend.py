@@ -73,6 +73,22 @@ class ResearchWorkspace:
             else "本地文件已校验 · 首次检索时加载"
         )
 
+    def search_papers(self, query):
+        query = query.strip()
+        if not 1 <= len(query) <= 400:
+            raise QueryError("请输入 1 至 400 字的论文检索词。")
+        return self._tool_receipt(TaskType.FIND.value, "search_papers", self.tools.search_papers(query, limit=6),
+                                  {"search_query": query})
+
+    def _tool_receipt(self, task, tool, output, inputs):
+        work = self.receipt_root / f"tool-{uuid4().hex[:12]}"
+        work.mkdir(parents=True, exist_ok=False)
+        receipt = work / "tool_call.json"
+        result = {"task": task, "tool": tool, "tool_output": output, "model_requests": 0,
+                  "inputs": inputs, "artifact": str(receipt), "snapshot": self.tools.index.snapshot}
+        write_json(receipt, result)
+        return result
+
     def ask(self, question, version=None, *, live=False, paper_source="explicit"):
         question = question.strip()
         if not question:
@@ -189,12 +205,7 @@ class ResearchWorkspace:
             result = self.compare(question, plan.paper_ids, live=live, paper_source=plan.paper_source)
         else:
             output, _ = execute_route(question, intent, self.tools, confirmed=True, session=session)
-            work = self.receipt_root / f"tool-{uuid4().hex[:12]}"
-            work.mkdir(parents=True, exist_ok=False)
-            receipt = work / "tool_call.json"
-            result = {"task": plan.task_type.value, "tool": plan.tool, "tool_output": output, "model_requests": 0,
-                      "inputs": plan.model_dump(mode="json"), "artifact": str(receipt), "snapshot": self.tools.index.snapshot}
-            write_json(receipt, result)
+            result = self._tool_receipt(plan.task_type.value, plan.tool, output, plan.model_dump(mode="json"))
         return {**result, "route_task": plan.task_type.value}
 
     def _run_general(self, question, session):

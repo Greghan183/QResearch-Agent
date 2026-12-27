@@ -8,6 +8,13 @@
 
 [第三次进度报告](docs/PROGRESS_REPORT_03.md) · [实验与回归结果](evidence/v061/README.md) · [科研问答入口](experiments/README.md) · [路线图](ROADMAP.md)
 
+### P‑Raw 实验与 Web 更新
+
+- 可选 P‑Raw 支持原句级证据绑定、可追溯相邻跨度、双论文独立核验与按题意发布。P0/V0 继续作为默认配置。
+- Web 界面采用楷体及 Times New Roman，加入知识库统计、问题示例、可定位的参考文献卡片、中文核验状态和自适应窄屏布局。
+- 独立论文检索页直接查询文献目录，精确 arXiv 版本不会被误识别为问答任务。
+- C08 的两条论断经一次真实 V0 核验获得支持，修复后用同一回执离线回放得到 `answer`，保留原有三处引用。详情和仍有限制的案例见 [P‑Raw 与 Web 更新记录](docs/P_RAW_WEB_UPDATE.md)。
+
 ## 历史里程碑 V0.3.0
 
 本地 Evidence-First RAG 已完成工程基线及 20 题 A/B/C 正式运行。QEC/QSV 语料包含 37 篇论文，索引覆盖 752 个物理页和 1,724 个 1,024 维向量。179 项回归通过。

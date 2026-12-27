@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 import streamlit as st
 
-from scientific_rag.router import AnswerMode, TaskIntent, TaskType
+from scientific_rag.router import AnswerMode, TaskType
 from scientific_rag.session import ResearchSession
 from web_demo.backend import COLLECTION, SNAPSHOT, QueryError, ollama_status, open_workspace
 
@@ -22,6 +22,7 @@ STATUS_TEXT = {
     "no_admissible_evidence": "没有可用的原文证据",
     "model_runtime_error": "本地模型请求失败，请检查 Ollama 和模型状态",
     "structured_output_error": "模型输出不符合核验流程要求的结构",
+    "invalid_candidate_claim": "模型草稿的论断或引用格式不符合要求，尚未进入科学核验",
     "subset_verification_failed": "候选子集未通过重新核验",
     "subset_evidence_changed": "子集证据与原始证据清单不一致",
     "subset_receipt_mismatch": "子集核验回执与原请求不匹配",
@@ -59,6 +60,12 @@ TASK_LABELS = {TaskType.FIND: "文献查找", TaskType.ASK_CORPUS: "全库科研
                TaskType.SEARCH_QA: "Gold QA 查询", TaskType.GENERAL_KNOWLEDGE: "基础知识"}
 ANSWER_MODES = {AnswerMode.AUTO: "自动回答", AnswerMode.GENERAL: "基础知识", AnswerMode.LITERATURE: "文献研究"}
 GENERAL_NOTICE = "模型基础知识回答，未经文献核验。"
+VERIFICATION_LABELS = {"unverified": "尚未核验", "model_verified": "已通过自动核验"}
+EXAMPLE_QUESTIONS = (
+    ("理解概念", "什么是量子纠错中的综合征？"),
+    ("解读单篇论文", "arXiv:2604.27824v1 使用了什么实验硬件？"),
+    ("核对原文", "请定位 arXiv:2604.27824v1 的 PDF 第 4 页。"),
+)
 
 
 @st.cache_resource(show_spinner=False)
@@ -91,9 +98,15 @@ def note(text, *, error=False):
     st.html(f'<p class="{style}" role="{role}">{markup(text)}</p>')
 
 
+def page_header(title, description=None, *, welcome=False):
+    style = "qr-page-head qr-welcome" if welcome else "qr-page-head"
+    lead = f"<p>{markup(description)}</p>" if description else ""
+    st.html(f'<header class="{style}"><h1>{markup(title)}</h1>{lead}</header>')
+
+
 def corpus_metrics(stats):
-    labels = (("papers", "全文论文"), ("chunks", "向量 Chunk"), ("gold", "正式 Gold QA"))
-    metrics = "".join(f'<div><dt>{label}</dt><dd>{format(stats[key], ",") if stats else "—"}</dd></div>'
+    labels = (("papers", "全文论文"), ("chunks", "检索片段"), ("gold", "已验收问答"))
+    metrics = "".join(f'<div><dt>{label}</dt><dd>{format(stats[key], ",")}</dd></div>'
                       for key, label in labels)
     st.html(f'<dl class="qr-metrics" aria-label="知识库统计">{metrics}</dl>')
 
@@ -104,23 +117,25 @@ def sidebar(workspace, load_error):
                                ("BAAI/bge-m3", "随知识库初始化 · 当前未就绪"))
     corpus_status = "已连接 · 快照与索引已校验" if workspace else "知识库未就绪"
     with st.sidebar:
-        st.html('<div class="qr-brand">QResearch-Agent</div>')
-        st.button("新建对话", on_click=clear_research_session, width="stretch")
-        page = st.radio("工作区", ("科研对话", "论文检索", "论文比较"), key="qr_navigation", label_visibility="collapsed")
+        st.html('<div class="qr-brand"><span aria-hidden="true">Q</span><div>QResearch-Agent</div></div>')
+        with st.container(key="qr_new_chat"):
+            st.button("＋ 新建对话", on_click=clear_research_session, width="stretch")
+        page = st.radio("工作区", ("科研对话", "论文检索", "论文比较"), key="qr_navigation")
         if page == "科研对话":
             st.selectbox("回答模式", tuple(ANSWER_MODES), format_func=ANSWER_MODES.__getitem__, key="answer_mode")
             if st.session_state["answer_mode"] == AnswerMode.LITERATURE:
                 st.checkbox("仅检索原文", key="chat_retrieve_only")
-        corpus_metrics(workspace.stats if workspace else None)
-        st.html(f'''<dl class="qr-sidebar">
-          <div><dt>知识库</dt><dd class="qr-machine">{COLLECTION}</dd>
-            <dd class="qr-state">{corpus_status}</dd>
-            <dd><details><summary>快照 ID</summary><span class="qr-machine">{SNAPSHOT}</span></details></dd></div>
-          <div><dt>语言模型</dt><dd>{markup(model)}</dd><dd class="qr-state">{markup(llm_status)}</dd></div>
-          <div><dt>Embedding 模型</dt><dd>{markup(embedding)}</dd><dd class="qr-state">{markup(embed_status)}</dd></div>
-        </dl>''')
-        if load_error:
-            note(load_error, error=True)
+        state = "ready" if workspace else "offline"
+        st.html(f'<p class="qr-connection qr-{state}">{corpus_status}</p>')
+        with st.expander("运行环境", expanded=not workspace):
+            st.html(f'''<dl class="qr-sidebar">
+              <div><dt>知识库索引</dt><dd class="qr-machine">{COLLECTION}</dd>
+                <dd><details><summary>快照 ID</summary><span class="qr-machine">{SNAPSHOT}</span></details></dd></div>
+              <div><dt>语言模型</dt><dd>{markup(model)}</dd><dd class="qr-state">{markup(llm_status)}</dd></div>
+              <div><dt>向量模型</dt><dd>{markup(embedding)}</dd><dd class="qr-state">{markup(embed_status)}</dd></div>
+            </dl>''')
+            if load_error:
+                note(load_error, error=True)
     return page
 
 
@@ -149,7 +164,7 @@ def registry_html(entries, *, show_locations=False):
         marker = ' <span class="qr-cited">已引用</span>' if entry["cited"] else ""
         text = (f'<blockquote class="qr-evidence-text">{markup(entry["text"])}</blockquote>'
                 if entry["text"] is not None else '<p class="qr-note">摘录的公开展示许可未确认，可打开原论文核对。</p>')
-        pieces.append(f'''<details class="qr-evidence-item"><summary><strong>{entry["citation_id"]}</strong>
+        pieces.append(f'''<details class="qr-evidence-item"><summary><strong>{markup(entry["citation_id"])}</strong>
             <span>{markup(summary)}</span>{marker}</summary>
             {text}{sources_html(entry["sources"])}</details>''')
     return "".join(pieces)
@@ -159,8 +174,8 @@ def hits_html(hits):
     body = "".join(f'''<tr><td>{hit['rank']}</td><td>{markup(hit['title'])}
         <span>{markup(hit['version_id'])} · PDF 页 {', '.join(map(str, hit['page_numbers']))}</span></td>
         <td>{hit['score']:.3f}</td></tr>''' for hit in hits)
-    return f'''<table class="qr-hits"><thead><tr><th scope="col">排名</th><th scope="col">论文及位置</th>
-        <th scope="col">相似度</th></tr></thead><tbody>{body}</tbody></table>'''
+    return f'''<div class="qr-table-scroll"><table class="qr-hits"><thead><tr><th scope="col">排名</th><th scope="col">论文及位置</th>
+        <th scope="col">相似度</th></tr></thead><tbody>{body}</tbody></table></div>'''
 
 
 def comparison_claim(claim):
@@ -222,17 +237,21 @@ def render_references(citations):
         for source in citation.get("sources", ()):
             row = versions.setdefault(source["version_id"], {"title": source["title"], "pages": {}})
             row["pages"][source["page_number"]] = source["url"]
-    if versions:
-        st.markdown("**参考文献**")
+    if not versions:
+        return
+    items = []
     for version, row in versions.items():
-        pages = " · ".join(source_link(url, f"第 {page} 页") for page, url in sorted(row["pages"].items()))
-        st.html(f'<p class="qr-note">{markup(row["title"])} · arXiv:{markup(version)} · {pages}</p>')
+        pages = " ".join(source_link(url, f"第 {page} 页") for page, url in sorted(row["pages"].items()))
+        items.append(f'<li><strong>{markup(row["title"])}</strong>'
+                     f'<div><span>arXiv:{markup(version)}</span> {pages}</div></li>')
+    st.html(f'<section class="qr-references" aria-label="参考文献"><h4>参考文献</h4><ul>{"".join(items)}</ul></section>')
 
 
 def render_result(result, *, chat=False):
     answer = result["answer"]
     assembled = result.get("tool_output")
     comparing = result.get("task") == "compare"
+    candidate_format_error = (answer or {}).get("reason") == "invalid_candidate_claim"
     if chat:
         note("文献科研回答")
     else:
@@ -247,7 +266,8 @@ def render_result(result, *, chat=False):
         note(f"{'生成或核验失败' if assembled else '检索失败'} · {error}", error=True)
     if answer and answer["status"] in {"answer", "partial"}:
         state = "完整回答已通过自动核验" if answer["status"] == "answer" else "部分回答已通过自动核验"
-        note(f"✓ {state}")
+        tone = "verified" if answer["status"] == "answer" else "partial"
+        st.html(f'<p class="qr-verdict qr-{tone}" role="status">{state}</p>')
         if comparing and "comparison" in answer:
             render_comparison(answer["comparison"], {paper["version_id"]: paper["title"] for paper in assembled["per_paper"]})
         elif not comparing and chat:
@@ -263,6 +283,8 @@ def render_result(result, *, chat=False):
     elif answer:
         reason = answer.get("reason") or answer["verification_status"]
         note(f"未发布科研回答 · {STATUS_TEXT.get(reason, reason)}", error=True)
+        if candidate_format_error and assembled and assembled.get("registry"):
+            note("可展开下方的原文证据，核对本轮已经检索到的片段。")
     elif assembled and assembled["status"] == "no_admissible_evidence":
         note("未找到符合证据要求的原文。未生成科研回答。")
     elif not result["inputs"]["live"] and assembled:
@@ -284,7 +306,10 @@ def render_result(result, *, chat=False):
     if answer or independent_review or recheck:
         with st.expander("核验详情"):
             if answer and answer.get("verification_status"):
-                note(f"核验状态 · {answer['verification_status']}")
+                state = answer["verification_status"]
+                note(f"核验状态 · {VERIFICATION_LABELS.get(state, state)}")
+            if candidate_format_error:
+                note("错误码 · invalid_candidate_claim")
             for issue in (answer or {}).get("claim_issues", []):
                 code = issue["reason"]
                 label = f"{ISSUE_TEXT[code]}（{code}）" if code in ISSUE_TEXT else code
@@ -310,9 +335,11 @@ def render_result(result, *, chat=False):
         if cited:
             with st.expander(f"最终回答引用 · {len(cited)} 条"):
                 st.html(registry_html(cited))
-        if registry:
-            with st.expander(f"原文证据（Evidence Registry） · {len(registry)} 条"):
-                st.html(registry_html(registry))
+        uncited = [entry for entry in registry if not entry["cited"]]
+        if uncited:
+            label = "其他原文证据" if cited else "原文证据"
+            with st.expander(f"{label} · {len(uncited)} 条"):
+                st.html(registry_html(uncited))
         hits = assembled["hits"]
         if hits:
             with st.expander(f"检索候选 · {len(hits)} 个 Chunk"):
@@ -365,13 +392,26 @@ def render_chat_turn(question, result):
 
 
 def render_chat(workspace, session):
-    st.html('<h1 class="qr-heading">科研对话</h1>')
+    transcript = st.session_state.get("chat_transcript", [])
+    if transcript:
+        page_header("科研对话")
+    else:
+        page_header("科研对话", "围绕量子计算提问，或指定论文版本沿引用核对原文。", welcome=True)
+        if workspace:
+            corpus_metrics(workspace.stats)
     papers = session.comparison_papers or ((session.paper,) if session.paper else ())
     if papers:
         note(f"当前研究论文 · {'、'.join(papers)}")
-    elif not st.session_state.get("chat_transcript"):
-        note("输入基础知识问题，或写出精确 arXiv 版本开始文献研究。")
-    for question, result in st.session_state.get("chat_transcript", []):
+    if not transcript and workspace:
+        with st.container(key="qr_examples"):
+            st.subheader("试试这些问题", anchor=False)
+            for index, (column, (label, question)) in enumerate(zip(st.columns(3), EXAMPLE_QUESTIONS, strict=True)):
+                with column:
+                    st.button(f"**{label}**\n\n{question}", key=f"qr_example_{index}", width="stretch",
+                              on_click=st.session_state.update, args=({"chat_prompt": question},))
+    elif workspace is None:
+        note("知识库未就绪。展开侧栏的「运行环境」查看原因。", error=True)
+    for question, result in transcript:
         render_chat_turn(question, result)
 
     message = st.chat_input("输入科研问题", max_chars=1600, key="chat_prompt", disabled=workspace is None)
@@ -392,22 +432,20 @@ def render_chat(workspace, session):
     st.rerun()
 
 
-def render_paper_search(workspace, session):
-    st.html('<h1 class="qr-heading">论文检索</h1>')
+def render_paper_search(workspace):
+    page_header("论文检索", "按题名、关键词或 arXiv 版本查找论文，并查看全文是否已入库。")
     with st.form("paper_search"):
-        query = st.text_input("题名、关键词或精确 arXiv 版本", max_chars=400, key="paper_search_query")
-        submitted = st.form_submit_button("检索论文", disabled=workspace is None)
+        query = st.text_input("检索词", placeholder="例如 2604.27824v1", max_chars=400, key="paper_search_query")
+        submitted = st.form_submit_button("检索论文", type="primary", disabled=workspace is None)
     if submitted:
         st.session_state.pop("paper_search_result", None)
         query = query.strip()
         if not query:
             note("请输入论文检索关键词。", error=True)
         else:
-            intent = TaskIntent(task_type=TaskType.FIND, paper_ids=[], search_query=query, page=None)
             with st.spinner("正在查找论文…"):
                 try:
-                    result = workspace.execute_routed(query, intent.model_dump(mode="json"), confirmed=True, session=session)
-                    st.session_state["paper_search_result"] = result
+                    st.session_state["paper_search_result"] = workspace.search_papers(query)
                 except (QueryError, ValueError, OSError, RuntimeError) as exc:
                     note(str(exc), error=True)
     if "paper_search_result" in st.session_state:
@@ -415,24 +453,27 @@ def render_paper_search(workspace, session):
 
 
 def render_compare_page(workspace, load_error, session):
-    st.html('<h2 class="qr-heading">论文比较</h2>')
+    page_header("论文比较", "选定两篇论文与比较维度，逐侧查看可定位的原文。")
     options = workspace.paper_options if workspace else []
 
     def label(version):
         return f"{version} · {workspace.titles[version]}"
 
-    first, second = st.columns(2, gap="medium")
-    with first:
-        paper_a = st.selectbox("论文 A", options, index=None, placeholder="搜索题名或 arXiv ID", format_func=label, key="compare_a")
-    with second:
-        paper_b = st.selectbox("论文 B", options, index=None, placeholder="搜索题名或 arXiv ID", format_func=label, key="compare_b")
-    question = st.text_area("比较问题", height=120, placeholder="例如，两篇论文的实验设置与性能指标是否可比？", key="compare_question")
-    mode = st.radio("比较模式", ("仅检索", "真实回答"), horizontal=True, key="compare_mode")
-    if mode == "真实回答":
-        note("点击「开始比较」后将使用本机模型，最多执行一次生成和一次科学核验。")
+    with st.container(key="qr_composer", border=True):
+        first, second = st.columns(2, gap="medium")
+        with first:
+            paper_a = st.selectbox("论文 A", options, index=None, placeholder="搜索题名或 arXiv ID", format_func=label, key="compare_a")
+        with second:
+            paper_b = st.selectbox("论文 B", options, index=None, placeholder="搜索题名或 arXiv ID", format_func=label, key="compare_b")
+        question = st.text_area("比较问题", height=104, placeholder="例如，两篇论文的实验设置与性能指标是否可比？", key="compare_question")
+        mode = st.radio("比较模式", ("仅检索", "真实回答"), horizontal=True, key="compare_mode")
+        if mode == "真实回答":
+            note("点击「开始比较」后将使用本机模型，最多执行一次生成和一次科学核验。")
+        submitted = st.button("开始比较", type="primary", disabled=workspace is None)
     if load_error:
         note(load_error, error=True)
-    if st.button("开始比较", disabled=workspace is None):
+    if submitted:
+        st.session_state.pop("compare_result", None)
         with st.spinner("正在检索两篇论文…" if mode == "仅检索" else "正在检索并核验比较…"):
             try:
                 result = workspace.compare(question, (paper_a, paper_b), live=mode == "真实回答")
@@ -441,8 +482,6 @@ def render_compare_page(workspace, load_error, session):
                 st.rerun()
             except (QueryError, OSError) as exc:
                 note(str(exc), error=True)
-
-
     if "compare_result" in st.session_state:
         render_routed_output(st.session_state["compare_result"])
 
@@ -465,7 +504,8 @@ def render_routed_output(result, *, chat=False):
         render_result(result, chat=chat)
         return
     output = result["tool_output"]
-    st.subheader(TASK_LABELS[result["task"]], anchor=False)
+    title = f"检索结果 · {len(output['matches'])} 篇" if result["task"] == TaskType.FIND else TASK_LABELS[result["task"]]
+    st.subheader(title, anchor=False)
     if result["task"] == TaskType.INSPECT_SOURCE:
         note(f"arXiv:{output['version_id']} · PDF 第 {output['page']} 页")
         st.html(f'<p class="qr-note">{source_link(output["pdf_url"], "打开原文物理页")}</p>')
@@ -478,7 +518,8 @@ def render_routed_output(result, *, chat=False):
             status = "全文已入库" if match["fulltext_status"] == "technically_admitted" else (
                 "书目与摘要 · 全文未入库" if match.get("abstract") else "仅书目记录"
             )
-            st.html(f'<div class="qr-compare-claim"><p>{text}</p><span>{markup(match["version_id"])} · {status}</span></div>')
+            st.html(f'<article class="qr-search-hit"><h3>{text}</h3><div><span>arXiv:{markup(match["version_id"])}</span>'
+                    f'<span class="qr-source-status">{status}</span></div></article>')
         else:
             st.html(f'<div class="qr-compare-claim"><p>{markup(match["question"])}</p>'
                     f'<p>{markup(match["answer"])}</p></div>')
@@ -500,7 +541,7 @@ def main():
     if page == "论文比较":
         render_compare_page(workspace, load_error, session)
     elif page == "论文检索":
-        render_paper_search(workspace, session)
+        render_paper_search(workspace)
     else:
         render_chat(workspace, session)
 

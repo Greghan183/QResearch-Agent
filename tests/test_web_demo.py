@@ -75,6 +75,21 @@ def test_model_unavailable_preserves_retrieval(workspace, monkeypatch):
     assert result["tool_output"]["hits"] and result["model_requests"] == 0
 
 
+def test_catalog_search_for_exact_version_skips_qa_retrieval(workspace):
+    demo, retrieval_calls = workspace
+    matches = [{"version_id": "2604.27824v1", "title": "A paper"}]
+
+    def search(query, *, limit):
+        assert (query, limit) == ("2604.27824v1", 6)
+        return {"query": query, "matches": matches}
+
+    demo.tools.search_papers = search
+    result = demo.search_papers(" 2604.27824v1 ")
+    assert result["task"] == "find" and result["tool_output"]["matches"] == matches
+    assert result["model_requests"] == 0 and retrieval_calls == []
+    assert read_json(Path(result["artifact"])) == result
+
+
 def test_live_view_uses_only_published_answer_and_citations(workspace, monkeypatch):
     demo, _ = workspace
     demo.tools.index.sources["pdf"] = {"source_license": "cc-by-4.0", "license_status": "documented",
@@ -113,6 +128,7 @@ def test_workspace_rejects_other_collection(tmp_path, monkeypatch):
 @pytest.mark.parametrize("status, expected", [
     ("answer", "完整回答已通过自动核验"), ("partial", "部分回答已通过自动核验"),
     ("pending_subset_verification", "候选子集待重新核验"), ("refused", "未发布科研回答"),
+    ("error", "模型草稿的论断或引用格式不符合要求，尚未进入科学核验"),
 ])
 def test_web_renders_publication_status_without_unpublished_text(status, expected):
     pytest.importorskip("streamlit")
@@ -126,12 +142,18 @@ def test_web_renders_publication_status_without_unpublished_text(status, expecte
               "artifact": "ask-test/tool_call.json", "independent_scientific_review": "pending"}
     if is_pending:
         result["subset_recheck"] = {"status": "pending", "required_model_requests": 1, "units": [1, 3, 4]}
+    if status == "error":
+        result["answer"].update(reason="invalid_candidate_claim", verification_status="unverified")
     app = AppTest.from_string("import json\nfrom web_demo.app import render_result\n"
                               f"render_result(json.loads({json.dumps(result, ensure_ascii=False)!r}))").run()
     assert not app.exception
     assert expected in " ".join(node.proto.body for node in app.get("html"))
     details = next(node for node in app.expander if node.label == "核验详情")
-    assert "独立人工科学审核待完成" in " ".join(node.proto.body for node in details.get("html"))
+    detail_html = " ".join(node.proto.body for node in details.get("html"))
+    assert "独立人工科学审核待完成" in detail_html
+    if status == "error":
+        assert "核验状态 · 尚未核验" in detail_html
+        assert "错误码 · invalid_candidate_claim" in detail_html
     assert "第 2 条论断" in " ".join(node.proto.body for node in app.get("html"))
     assert "MIXED_OR_WRONG_PAPER_SCOPE" in " ".join(node.proto.body for node in app.get("html"))
     assert "E37、E40" in " ".join(node.proto.body for node in app.get("html"))
