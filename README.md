@@ -8,6 +8,8 @@
 
 [第三次进度报告](docs/PROGRESS_REPORT_03.md) · [实验与回归结果](evidence/v061/README.md) · [科研问答入口](experiments/README.md) · [路线图](ROADMAP.md)
 
+[第五次阶段进展（progress-05）](docs/PROGRESS_REPORT_05.md) · V0.6.0 开发实验、P‑Raw 配对评价与 Web 更新。
+
 ### P‑Raw 实验与 Web 更新
 
 - 可选 P‑Raw 支持原句级证据绑定、可追溯相邻跨度、双论文独立核验与按题意发布。P0/V0 继续作为默认配置。
